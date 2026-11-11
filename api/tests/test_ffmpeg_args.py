@@ -162,6 +162,24 @@ class ConfigLoadTests(unittest.TestCase):
     def test_safe_saved_value_is_kept(self):
         instance = self._load("ffmpeg-safe", ["-q:a", "0"])
         self.assertEqual(instance.get("ffmpeg_args"), ["-q:a", "0"])
+        self.assertEqual(instance.load_warnings, [])
+
+    def test_unsafe_saved_value_is_kept_as_a_load_warning(self):
+        with redirect_stdout(io.StringIO()):
+            instance = self._load("ffmpeg-unsafe-list", ["-q:a", "0", "-y"])
+            instance.set("ffmpeg_args", ["-y"])  # after load: printed, not listed
+        self.assertEqual(len(instance.load_warnings), 1)
+        self.assertIn("'-y'", instance.load_warnings[0])
+        self.assertIn("default ffmpeg_args", instance.load_warnings[0])
+
+    def test_runtimedata_logs_load_warnings(self):
+        from onthespot import runtimedata
+
+        source = type("Stub", (), {"load_warnings": ["first", "second"]})()
+        with self.assertLogs(runtimedata._logger, level="WARNING") as logs:
+            runtimedata._log_config_warnings(source)
+        self.assertEqual([r.getMessage() for r in logs.records], ["first", "second"])
+        self.assertTrue(all(r.levelname == "WARNING" for r in logs.records))
 
 
 class _StubConfig:

@@ -77,6 +77,15 @@ def adopt_loggers(prefix: str) -> list[str]:
 
 _logger = get_logger("runtimedata")
 
+
+def _log_config_warnings(source) -> None:
+    """Log the warnings Config could only print, as it loads before these handlers exist."""
+    for message in source.load_warnings:
+        _logger.warning(message)
+
+
+_log_config_warnings(config)
+
 # ---------------------------------------------------------------------------
 # Uncaught-exception handler
 # ---------------------------------------------------------------------------

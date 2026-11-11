@@ -127,6 +127,10 @@ class Config:
         self.__default_cfg_path = os.path.join(os.path.dirname(__file__), "otsconfig_default.json")
         self.__model_fields = AppSettings.model_fields
         self.session_uuid = str(uuid.uuid4())
+        # Warnings from loading the saved config. Config loads before runtimedata adds the log handlers,
+        # so these are printed now and runtimedata logs them once its handlers exist.
+        self.load_warnings: list[str] = []
+        self.__loading = True
 
         # Load default config
         try:
@@ -185,6 +189,7 @@ class Config:
                 continue
 
         self.__config = validated_config
+        self.__loading = False
 
         # Keep existing configuration from pinning the UI to an older
         # release after the Docker image has been upgraded.
@@ -273,9 +278,10 @@ class Config:
                 validate_ffmpeg_args(validated_value)
             except ValueError as exc:
                 validated_value = list(self.__template_data.get("ffmpeg_args", []))
-                # Config loads before runtimedata adds the log handlers, so no logger
-                # reaches the app's log view yet; print to the console instead.
-                print(f"WARNING: saved ffmpeg_args refused: {exc}. Using the default ffmpeg_args {validated_value!r}.")
+                message = f"saved ffmpeg_args refused: {exc}. Using the default ffmpeg_args {validated_value!r}."
+                print(f"WARNING: {message}")
+                if self.__loading:
+                    self.load_warnings.append(message)
 
         return validated_value
 
