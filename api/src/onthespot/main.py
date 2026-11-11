@@ -74,6 +74,7 @@ from .library import (
 from .metadata_identify import apply_manual_match, search_manual_matches
 from .otsconfig import config
 from .parse_item import search
+from .path_guard import is_within
 from .parsingworker import ParsingWorker
 from .resources.exceptions import QueueFullError, UnsupportedItemError
 from .runtimedata import (
@@ -932,12 +933,17 @@ async def download_file(lid):
     :return: File response containing the downloaded file.
     """
     file_path = None
+    # Same roots _resolve_paths writes under.
+    roots = [config.get("audio_download_path"), config.get("video_download_path")]
     with download_queue_lock:
         for item in download_queue.values():
             if item.local_id == int(lid) and item.file_path != "":
                 file_path = item.file_path
+                roots.append(item.download_profile.download_path)
     if not file_path or not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="Downloaded file not found")
+    if not is_within(file_path, roots):
+        raise HTTPException(status_code=403, detail="Downloaded file is outside the download folder")
     file_name = os.path.basename(file_path)
     media_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
     return FileResponse(file_path, media_type=media_type, filename=file_name)

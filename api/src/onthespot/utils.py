@@ -39,6 +39,7 @@ from .basemodels import QueueItem
 from .constants import HTTP_TIMEOUT, ItemStatus
 from .ffmpeg_args import validate_ffmpeg_args
 from .otsconfig import config
+from .path_guard import UnsafePathError, join_under_root
 from .runtimedata import (
     download_queue,
     download_queue_lock,
@@ -1178,7 +1179,13 @@ def add_to_m3u_file(item, item_metadata):
 
     m3u_file += "." + config.get("m3u_format")
     dl_root = item.get("profile_download_path") or config.get("audio_download_path")
-    m3u_path = os.path.join(dl_root, m3u_file)
+    try:
+        m3u_path = join_under_root(dl_root, m3u_file)
+    except UnsafePathError as exc:
+        # Raising here would send the worker down its cleanup path, which
+        # deletes the track that was just downloaded or found.
+        logger.error("Skipping M3U entry: %s", exc)
+        return
 
     os.makedirs(os.path.dirname(m3u_path), exist_ok=True)
 
