@@ -66,6 +66,7 @@ from .export_locations import (
     write_export_file,
 )
 from .ffmpeg_args import validate_ffmpeg_args
+from .http_guard import install_http_guards
 from .library import (
     export_index,
     import_index,
@@ -400,6 +401,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Last so it runs first: Host and Origin checks, only when ONTHESPOT_ALLOWED_HOSTS is set.
+install_http_guards(app, cors_origins)
 
 
 ##PROFILES ENDPOINTS
