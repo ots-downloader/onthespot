@@ -13,8 +13,10 @@ app still opens it.  No Sec-Fetch-Site header (curl, old browsers) passes.
 
 The token gate switches on only when ONTHESPOT_API_TOKEN is set and non-empty.
 The desktop launcher sets it to a fresh random URL-safe token on each start.
-Known limit: cookies are not scoped by port, so a program that serves a page on
-another loopback port and gets the user to open it receives the token cookie.
+The cookie's name holds the port (see token_cookie_name), so two instances on
+different ports keep separate cookies.  Known limit: cookies are not scoped by
+port, so a program that serves a page on another loopback port and gets the
+user to open it receives the token cookie.
 The gate is aimed at other sites and at local users who cannot do that.
 """
 
@@ -30,12 +32,32 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 ALLOWED_HOSTS_ENV = "ONTHESPOT_ALLOWED_HOSTS"
 API_TOKEN_ENV = "ONTHESPOT_API_TOKEN"
-TOKEN_COOKIE = "onthespot_token"
+TOKEN_COOKIE = "onthespot_token"  # prefix; the full name ends in _<port>
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
 _TOKEN_REFUSED = "Not signed in. Open OnTheSpot from the OnTheSpot launcher."
 _OTHER_SITE = frozenset({b"cross-site", b"same-site"})
 _PAGES = frozenset({"/", "/index.html", "/auth"})  # see main.py's web-ui mount
+
+
+def token_cookie_name(scope: Scope) -> str:
+    """Return the token cookie's name for this request: ``onthespot_token_<port>``.
+
+    Cookies ignore ports, so two instances on one host with one fixed name would
+    overwrite each other's cookie and sign each other's tabs out.  The port comes
+    from the Host header, the address the browser used and the one its cookie jar
+    sees, not from ``scope["server"]``, the socket the server listens on: behind a
+    proxy or a Docker port mapping the two differ, and two containers can share
+    one inner port behind different outer ones.  A Host without a port gives the
+    scheme's default port.  The Host check, when on, has already vetted the header;
+    either way only the token value, never the name, lets a request through.
+    """
+    host = next((v for k, v in scope["headers"] if k == b"host"), b"")
+    try:
+        port = urlsplit("//" + host.decode("latin-1")).port
+    except ValueError:
+        port = None
+    return f"{TOKEN_COOKIE}_{port or _DEFAULT_PORTS.get(scope.get('scheme'), 0)}"
 
 
 class OriginCheckMiddleware:
@@ -140,7 +162,7 @@ class TokenGateMiddleware:
             if self._matches(query.get("t", [None])[0]):
                 response = RedirectResponse("/", status_code=303)
                 response.set_cookie(
-                    TOKEN_COOKIE,
+                    token_cookie_name(scope),
                     self.token.decode(),
                     httponly=True,
                     samesite="strict",
@@ -155,7 +177,7 @@ class TokenGateMiddleware:
         raw = "; ".join(
             v.decode("latin-1") for k, v in scope["headers"] if k == b"cookie"
         )
-        if self._matches(cookie_parser(raw).get(TOKEN_COOKIE)):
+        if self._matches(cookie_parser(raw).get(token_cookie_name(scope))):
             await self.app(scope, receive, send)
         elif kind == "websocket":
             await send({"type": "websocket.close", "code": 1008})

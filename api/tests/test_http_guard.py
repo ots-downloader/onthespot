@@ -14,10 +14,12 @@ from onthespot.http_guard import (
     API_TOKEN_ENV,
     TOKEN_COOKIE,
     install_http_guards,
+    token_cookie_name,
 )
 
 CORS_ORIGINS = ["http://localhost:3000", "https://ui.example.org"]
 TOKEN = "s3cret-Token_abc"
+COOKIE = f"{TOKEN_COOKIE}_8765"  # the test clients use port 8765
 
 
 def build_app(allowed_hosts, token=None):
@@ -307,7 +309,7 @@ class TokenGateTests(unittest.TestCase):
     def get(self, path, cookie=None, **kwargs):
         headers = kwargs.pop("headers", {})
         if cookie is not None:
-            headers["Cookie"] = f"{TOKEN_COOKIE}={cookie}"
+            headers["Cookie"] = f"{COOKIE}={cookie}"
         return self.client.get(path, headers=headers, **kwargs)
 
     def test_no_cookie_gets_401_on_every_path(self):
@@ -324,7 +326,7 @@ class TokenGateTests(unittest.TestCase):
 
     def test_right_cookie_passes(self):
         self.assertEqual(self.get("/read", TOKEN).status_code, 200)
-        headers = {"Cookie": f'other=1; bad"; {TOKEN_COOKIE}={TOKEN}; z=2'}
+        headers = {"Cookie": f'other=1; bad"; {COOKIE}={TOKEN}; z=2'}
         self.assertEqual(self.client.post("/write", headers=headers).status_code, 200)
 
     def test_auth_wrong_or_missing_token_gets_401_and_no_cookie(self):
@@ -341,7 +343,7 @@ class TokenGateTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         set_cookie = response.headers["set-cookie"]
         parts = [p.strip().lower() for p in set_cookie.split(";")]
-        self.assertEqual(set_cookie.split(";")[0], f"{TOKEN_COOKIE}={TOKEN}")
+        self.assertEqual(set_cookie.split(";")[0], f"{COOKIE}={TOKEN}")
         self.assertIn("httponly", parts)
         self.assertIn("samesite=strict", parts)
         self.assertIn("path=/", parts)
@@ -358,15 +360,64 @@ class TokenGateTests(unittest.TestCase):
     WS_URL = "ws://127.0.0.1:8765/ws"
 
     def test_websocket_refused_without_cookie(self):
-        for headers in ({}, {"Cookie": f"{TOKEN_COOKIE}=wrong"}):
+        for headers in ({}, {"Cookie": f"{COOKIE}=wrong"}):
             with self.assertRaises(WebSocketDisconnect) as caught:
                 self.client.websocket_connect(self.WS_URL, headers=headers).__enter__()
             self.assertEqual(caught.exception.code, 1008)
 
     def test_websocket_accepted_with_cookie(self):
-        headers = {"Cookie": f"{TOKEN_COOKIE}={TOKEN}"}
+        headers = {"Cookie": f"{COOKIE}={TOKEN}"}
         with self.client.websocket_connect(self.WS_URL, headers=headers) as ws:
             self.assertEqual(ws.receive_text(), "hi")
+
+
+class TokenCookieNameTests(unittest.TestCase):
+    def scope(self, host, scheme="http"):
+        headers = [] if host is None else [(b"host", host.encode())]
+        return {"type": "http", "scheme": scheme, "headers": headers}
+
+    def test_port_comes_from_the_host_header(self):
+        self.assertEqual(
+            token_cookie_name(self.scope("127.0.0.1:6767")), "onthespot_token_6767"
+        )
+        self.assertEqual(
+            token_cookie_name(self.scope("localhost:6768")), "onthespot_token_6768"
+        )
+        self.assertEqual(
+            token_cookie_name(self.scope("[::1]:81")), "onthespot_token_81"
+        )
+
+    def test_no_port_gives_the_scheme_default(self):
+        self.assertEqual(token_cookie_name(self.scope("x")), "onthespot_token_80")
+        self.assertEqual(
+            token_cookie_name(self.scope("x", "wss")), "onthespot_token_443"
+        )
+        self.assertEqual(token_cookie_name(self.scope(None)), "onthespot_token_80")
+        self.assertEqual(token_cookie_name(self.scope("x:bad")), "onthespot_token_80")
+
+    def test_two_ports_keep_two_cookies(self):
+        # One browser, two instances: cookies ignore ports, so one jar serves both.
+        app_a = build_app("127.0.0.1", TOKEN)
+        app_b = build_app("127.0.0.1", "other-Token_xyz")
+        client = TestClient(app_a, base_url="http://127.0.0.1:6767")
+        client.get("/auth", params={"t": TOKEN}, follow_redirects=False)
+        self.assertEqual(client.get("/read").status_code, 200)
+
+        other = TestClient(app_b, base_url="http://127.0.0.1:6768")
+        other.cookies = client.cookies  # the shared jar
+        self.assertEqual(other.get("/read").status_code, 401)  # A's cookie fails on B
+        other.get("/auth", params={"t": "other-Token_xyz"}, follow_redirects=False)
+        self.assertEqual(other.get("/read").status_code, 200)
+        names = sorted(cookie.name for cookie in other.cookies.jar)
+        self.assertEqual(names, ["onthespot_token_6767", "onthespot_token_6768"])
+        self.assertEqual(client.get("/read").status_code, 200)  # A still signed in
+
+    def test_cookie_for_one_port_fails_on_another(self):
+        client = TestClient(build_app(None, TOKEN), base_url="http://127.0.0.1:6768")
+        headers = {"Cookie": f"{TOKEN_COOKIE}_6767={TOKEN}"}
+        self.assertEqual(client.get("/read", headers=headers).status_code, 401)
+        headers = {"Cookie": f"{TOKEN_COOKIE}={TOKEN}"}  # the old fixed name
+        self.assertEqual(client.get("/read", headers=headers).status_code, 401)
 
 
 class TokenGateWithHostGuardTests(TokenGateTests):
