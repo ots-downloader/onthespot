@@ -72,7 +72,7 @@ from .library import (
     verify_file,
 )
 from .metadata_identify import apply_manual_match, search_manual_matches
-from .otsconfig import config
+from .otsconfig import API_REFUSED_KEYS, config
 from .parse_item import search
 from .path_guard import is_within
 from .parsingworker import ParsingWorker
@@ -987,6 +987,14 @@ async def get_config():
 async def update_partial_config(patch_data: dict):
     model_fields = AppSettings.model_fields
     result = None
+
+    # Check before setting anything so a refused key leaves the config unchanged.
+    for key in patch_data:
+        if key in API_REFUSED_KEYS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"'{key}' cannot be set through the API. {API_REFUSED_KEYS[key]}",
+            )
 
     for key, value in patch_data.items():
         # 1. Verify the key exists in AppSettings

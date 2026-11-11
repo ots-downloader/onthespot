@@ -16,6 +16,13 @@ from .ffmpeg_args import validate_ffmpeg_args
 
 logger = logging.getLogger(__name__)
 
+# PATCH /config/set refuses these keys; they stay settable in otsconfig.json.
+API_REFUSED_KEYS = {
+    # yt-dlp writes its cookie jar to this path, so only the validated
+    # /accounts/youtube-auth routes may set it.
+    "youtube_cookies_file": "Use the YouTube sign-in under Accounts to set the cookies file.",
+}
+
 
 def _expanded_path(value: str) -> str:
     """Return an absolute path after expanding user and environment markers."""
@@ -351,6 +358,12 @@ class Config:
                 }
             )
         snapshot["accounts"] = accounts
+
+        # Blank every other credential so a key added to CREDENTIAL_KEYS later
+        # is covered too. The UI shows the _configured flag instead.
+        for key in CREDENTIAL_KEYS - {"accounts"}:
+            snapshot[f"{key}_configured"] = bool(snapshot.get(key))
+            snapshot[key] = ""
 
         return snapshot
 
