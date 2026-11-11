@@ -30,7 +30,7 @@ from .api.registry import (
 from .basemodels import QueueItem
 from .constants import ItemStatus
 from .otsconfig import config
-from .path_guard import MEDIA_EXTENSIONS, UnsafePathError, join_under_root
+from .path_guard import MEDIA_EXTENSIONS, UnsafePathError, join_under_root, safe_extension
 from .resources.exceptions import (
     DownloadCancelled,
     SpotifyAudioKeyRefusedError,
@@ -443,10 +443,22 @@ class DownloadWorker:
 
         ##item["profile_download_path"] = profile.get("download_path", "")
 
+    @staticmethod
+    def _check_output_format(item: QueueItem, item_type):
+        """Raise UnsafePathError if the extension the final file will get is not a plain one."""
+        if item_type == "track" and item.target_format:
+            safe_extension(item.target_format)
+        elif item_type == "podcast_episode":
+            safe_extension(config.get("podcast_file_format"))
+        elif item_type in ("movie", "episode") and not config.get("raw_media_download"):
+            safe_extension(config.get("show_file_format" if item_type == "episode" else "movie_file_format"))
+
     def _resolve_paths(self, item: QueueItem, item_type, item_path):
         """Return ``(temp_file_path, file_path)`` for *item*.
-        Creates the directory. Raises UnsafePathError if *item_path* leaves the download root.
+        Creates the directory. Raises UnsafePathError if *item_path* leaves the download root
+        or the output format setting is not a plain extension.
         """
+        self._check_output_format(item, item_type)
         if item_type in ("track", "podcast_episode"):
             dl_root = config.get("audio_download_path")
         else:
@@ -691,7 +703,7 @@ class DownloadWorker:
                 final_path = final_file_path + "." + target_format
                 force_bitrate = True
         else:
-            final_path = final_file_path + "." + config.get("podcast_file_format")
+            final_path = final_file_path + "." + safe_extension(config.get("podcast_file_format"))
 
         if config.get("raw_media_download"):
             os.rename(temp_file_path, final_path)
@@ -738,7 +750,9 @@ class DownloadWorker:
 
         if not config.get("raw_media_download"):
             progress_hook(item, 70, ItemStatus.CONVERTING)
-            output_format = config.get("show_file_format" if item_type == "episode" else "movie_file_format")
+            output_format = safe_extension(
+                config.get("show_file_format" if item_type == "episode" else "movie_file_format")
+            )
             convert_video_format(item, file_path, output_format, video_files, item_metadata)
             item["file_path"] = file_path + "." + output_format
         else:

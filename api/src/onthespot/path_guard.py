@@ -7,6 +7,7 @@ any file on disk, and ``GET /queue/downloads/download`` would serve it.
 """
 
 import os
+import re
 
 from .library import AUDIO_EXTENSIONS
 
@@ -20,6 +21,9 @@ MEDIA_EXTENSIONS = frozenset(AUDIO_EXTENSIONS) | {
 
 class UnsafePathError(ValueError):
     """A formatted download path would land outside the download root."""
+
+
+_EXTENSION = re.compile(r"[A-Za-z0-9]{1,10}")
 
 
 def is_within(path: str, roots) -> bool:
@@ -53,3 +57,14 @@ def join_under_root(root: str, relative: str) -> str:
     if not is_within(path, [root or os.curdir]):
         raise UnsafePathError(f"Path {relative!r} resolves outside the download folder.")
     return path
+
+
+def safe_extension(value) -> str:
+    """Return *value* if it is a plain file extension such as ``mp3``; else raise UnsafePathError.
+
+    Format settings (``podcast_file_format`` and the rest) are added to a path after
+    join_under_root checked it, so a value such as ``../../out`` would move the file.
+    """
+    if not isinstance(value, str) or not _EXTENSION.fullmatch(value):
+        raise UnsafePathError(f"File format must be 1 to 10 letters or digits, got {value!r}.")
+    return value

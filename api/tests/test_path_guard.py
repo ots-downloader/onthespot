@@ -13,7 +13,12 @@ os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 from onthespot import downloader, utils
 from onthespot.basemodels import DownloadProfile, ItemStatus, QueueItem
 from onthespot.otsconfig import config
-from onthespot.path_guard import UnsafePathError, is_within, join_under_root
+from onthespot.path_guard import (
+    UnsafePathError,
+    is_within,
+    join_under_root,
+    safe_extension,
+)
 
 WINDOWS = os.name == "nt"
 
@@ -94,6 +99,35 @@ class JoinUnderRootTests(unittest.TestCase):
         self.assertEqual(path, os.path.join(self.root, "link/song"))
 
 
+class SafeExtensionTests(unittest.TestCase):
+    def test_plain_extensions_pass(self):
+        for value in ("mp3", "flac", "m4a", "MKV", "mp4", "webm", "png", "a", "x" * 10):
+            self.assertEqual(safe_extension(value), value)
+
+    def test_unsafe_values_refused(self):
+        for value in (
+            r"x\..\..\out",
+            "x/../../out",
+            "..",
+            ".mp3",
+            "mp3.",
+            "mp3/",
+            "mp3\\",
+            "C:",
+            r"C:\x",
+            "/etc",
+            "",
+            " mp3",
+            "mp3\n",
+            "x" * 11,
+            "mp³",
+            None,
+            3,
+        ):
+            with self.assertRaises(UnsafePathError, msg=repr(value)):
+                safe_extension(value)
+
+
 class IsWithinTests(unittest.TestCase):
     def setUp(self):
         # is_within is lexical, so the file need not exist.
@@ -171,8 +205,74 @@ class DownloaderPathTests(unittest.TestCase):
             ),
         )
 
-    def resolve(self, item_path):
-        return downloader.DownloadWorker()._resolve_paths(self.item, "track", item_path)
+    def resolve(self, item_path, item_type="track"):
+        return downloader.DownloadWorker()._resolve_paths(
+            self.item, item_type, item_path
+        )
+
+    BAD_FORMAT = r"x\..\..\..\out"
+
+    def test_resolve_paths_refuses_unsafe_format_settings_and_creates_nothing(self):
+        self.values["video_download_path"] = str(self.root)
+        self.values["raw_media_download"] = False
+        cases = (
+            ("podcast_episode", "podcast_file_format"),
+            ("movie", "movie_file_format"),
+            ("episode", "show_file_format"),
+        )
+        for item_type, key in cases:
+            with self.subTest(item_type=item_type):
+                self.values[key] = self.BAD_FORMAT
+                with self.assertRaises(UnsafePathError):
+                    self.resolve(f"{item_type}/name", item_type)
+                self.assertFalse((self.root / item_type).exists())
+                self.values[key] = "mp4"
+                self.resolve(f"{item_type}/name", item_type)
+                self.assertTrue((self.root / item_type).is_dir())
+
+    def test_resolve_paths_refuses_unsafe_track_target_format(self):
+        self.item.target_format = "mp3/../../out"
+        with self.assertRaises(UnsafePathError):
+            self.resolve("Tracks/song")
+        # An empty target (source format kept) and a plain one pass.
+        for target in ("", "flac"):
+            self.item.target_format = target
+            self.resolve("Tracks/song")
+
+    def test_raw_video_download_skips_the_video_format_setting(self):
+        self.values.update(
+            video_download_path=str(self.root),
+            raw_media_download=True,
+            movie_file_format=self.BAD_FORMAT,
+        )
+        self.resolve("Movies/name", "movie")
+
+    def test_finalize_video_rechecks_format_before_muxing(self):
+        # The setting may change while the item downloads.
+        self.values.update(raw_media_download=False, show_file_format=self.BAD_FORMAT)
+        item = {"item_type": "episode", "file_path": ""}
+        with (
+            patch.object(downloader, "progress_hook"),
+            patch.object(downloader, "convert_video_format") as convert,
+            self.assertRaises(UnsafePathError),
+        ):
+            downloader.DownloadWorker()._finalize_video(
+                item, {}, "episode", str(self.root / "ep"), []
+            )
+        convert.assert_not_called()
+        self.assertEqual(item["file_path"], "")
+
+    def test_album_cover_with_unsafe_format_is_skipped(self):
+        self.values["album_cover_format"] = "png/../../../cover"
+        song = self.root / "song.mp3"
+        with (
+            patch.object(utils.requests, "get") as get,
+            patch.object(utils.logger, "error") as log_error,
+        ):
+            utils.set_music_thumbnail(str(song), {"image_url": "https://x.test/c"})
+        get.assert_not_called()
+        log_error.assert_called_once()
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_resolve_paths_keeps_normal_template(self):
         temp_path, final_path = self.resolve("Tracks/Pendulum/01. Showdown")

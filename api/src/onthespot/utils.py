@@ -39,7 +39,7 @@ from .basemodels import QueueItem
 from .constants import HTTP_TIMEOUT, ItemStatus
 from .ffmpeg_args import validate_ffmpeg_args
 from .otsconfig import config
-from .path_guard import UnsafePathError, join_under_root
+from .path_guard import UnsafePathError, join_under_root, safe_extension
 from .runtimedata import (
     download_queue,
     download_queue_lock,
@@ -1022,7 +1022,12 @@ def set_music_thumbnail(filename, metadata, image_data=None):
 
     temp_name = os.path.join(dirname, "~" + file_stem + filetype)
 
-    format = config.get("album_cover_format")
+    try:
+        format = safe_extension(config.get("album_cover_format"))
+    except UnsafePathError as exc:
+        # Skip only the cover, as add_to_m3u_file does: raising would delete the track.
+        logger.error("Skipping album cover: %s", exc)
+        return
     image_path = os.path.join(dirname, f"cover.{format}")
 
     if image_data is not None:
