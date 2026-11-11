@@ -9,12 +9,18 @@ from fastapi.responses import StreamingResponse
 from starlette.testclient import TestClient, WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
-from onthespot.http_guard import ALLOWED_HOSTS_ENV, install_http_guards
+from onthespot.http_guard import (
+    ALLOWED_HOSTS_ENV,
+    API_TOKEN_ENV,
+    TOKEN_COOKIE,
+    install_http_guards,
+)
 
 CORS_ORIGINS = ["http://localhost:3000", "https://ui.example.org"]
+TOKEN = "s3cret-Token_abc"
 
 
-def build_app(allowed_hosts):
+def build_app(allowed_hosts, token=None):
     app = FastAPI()
 
     @app.get("/read")
@@ -43,9 +49,15 @@ def build_app(allowed_hosts):
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    env = {k: v for k, v in os.environ.items() if k != ALLOWED_HOSTS_ENV}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in (ALLOWED_HOSTS_ENV, API_TOKEN_ENV)
+    }
     if allowed_hosts is not None:
         env[ALLOWED_HOSTS_ENV] = allowed_hosts
+    if token is not None:
+        env[API_TOKEN_ENV] = token
     with patch.dict("os.environ", env, clear=True):
         install_http_guards(app, CORS_ORIGINS)
     return app
@@ -117,9 +129,36 @@ class GuardsOnTests(unittest.TestCase):
     def test_malformed_origin_post_gets_403(self):
         self.assertEqual(self.post("http://[::1"), 403)
 
-    def test_allowed_host_origin_on_other_port_passes(self):
-        self.assertEqual(self.post("http://localhost:5173"), 200)
-        self.assertEqual(self.post("http://127.0.0.1"), 200)
+    def test_allowed_host_origin_on_other_port_gets_403(self):
+        self.assertEqual(self.post("http://127.0.0.1:5173"), 403)
+        self.assertEqual(self.post("http://127.0.0.1"), 403)
+
+    def test_other_allowed_host_on_same_port_gets_403(self):
+        self.assertEqual(self.post("http://localhost:8765"), 403)
+
+    def test_origin_matching_own_host_and_port_passes(self):
+        self.assertEqual(self.post("http://127.0.0.1:8765"), 200)
+        self.assertEqual(self.post("HTTP://127.0.0.1:8765"), 200)
+        headers = {"Host": "LocalHost:9000", "Origin": "http://localhost:9000"}
+        self.assertEqual(self.client.post("/write", headers=headers).status_code, 200)
+
+    def test_default_port_matches_absent_port(self):
+        for host, origin in (
+            ("localhost", "http://localhost:80"),
+            ("localhost:80", "http://localhost"),
+        ):
+            headers = {"Host": host, "Origin": origin}
+            response = self.client.post("/write", headers=headers)
+            self.assertEqual(response.status_code, 200, (host, origin))
+
+    def test_websocket_origin_on_other_port_refused(self):
+        exc = self.ws_refusal({"Origin": "http://127.0.0.1:5173"})
+        self.assertEqual(exc.code, 1008)
+
+    def test_websocket_origin_matching_own_host_passes(self):
+        headers = {"Origin": "http://127.0.0.1:8765"}
+        with self.client.websocket_connect(self.WS_URL, headers=headers) as ws:
+            self.assertEqual(ws.receive_text(), "hi")
 
     def test_cors_list_origin_passes(self):
         self.assertEqual(self.post("https://ui.example.org"), 200)
@@ -147,6 +186,104 @@ class GuardsOnTests(unittest.TestCase):
         headers = {"Origin": "http://localhost:3000"}
         with self.client.websocket_connect(self.WS_URL, headers=headers) as ws:
             self.assertEqual(ws.receive_text(), "hi")
+
+
+class TokenGateOffTests(unittest.TestCase):
+    def test_unset_or_empty_token_installs_no_gate(self):
+        for token in (None, ""):
+            client = TestClient(build_app(None, token))
+            self.assertEqual(client.get("/read").status_code, 200)
+            self.assertEqual(client.post("/write").status_code, 200)
+            self.assertEqual(client.get("/auth").status_code, 404)
+            with client.websocket_connect("/ws") as ws:
+                self.assertEqual(ws.receive_text(), "hi")
+
+
+class TokenGateTests(unittest.TestCase):
+    ALLOWED_HOSTS = None
+    BASE = "http://127.0.0.1:8765"
+
+    def setUp(self):
+        self.app = build_app(self.ALLOWED_HOSTS, TOKEN)
+        self.client = TestClient(self.app, base_url=self.BASE)
+
+    def get(self, path, cookie=None, **kwargs):
+        headers = kwargs.pop("headers", {})
+        if cookie is not None:
+            headers["Cookie"] = f"{TOKEN_COOKIE}={cookie}"
+        return self.client.get(path, headers=headers, **kwargs)
+
+    def test_no_cookie_gets_401_on_every_path(self):
+        for path in ("/read", "/sse", "/docs", "/openapi.json", "/", "/missing"):
+            response = self.get(path)
+            self.assertEqual(response.status_code, 401, path)
+            self.assertIn("launcher", response.text)
+        self.assertEqual(self.client.post("/write").status_code, 401)
+
+    def test_wrong_cookie_gets_401(self):
+        self.assertEqual(self.get("/read", "wrong").status_code, 401)
+        self.assertEqual(self.get("/read", TOKEN + "x").status_code, 401)
+        self.assertEqual(self.get("/read", "").status_code, 401)
+
+    def test_right_cookie_passes(self):
+        self.assertEqual(self.get("/read", TOKEN).status_code, 200)
+        headers = {"Cookie": f'other=1; bad"; {TOKEN_COOKIE}={TOKEN}; z=2'}
+        self.assertEqual(self.client.post("/write", headers=headers).status_code, 200)
+
+    def test_auth_wrong_or_missing_token_gets_401_and_no_cookie(self):
+        for query in ({"t": "wrong"}, {}, {"t": ""}, {"t": "é"}):
+            response = self.get("/auth", params=query, follow_redirects=False)
+            self.assertEqual(response.status_code, 401, query)
+            self.assertNotIn("set-cookie", response.headers)
+        self.assertFalse(self.client.cookies)
+
+    def test_auth_right_token_sets_cookie_and_redirects(self):
+        response = self.get("/auth", params={"t": TOKEN}, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        set_cookie = response.headers["set-cookie"]
+        parts = [p.strip().lower() for p in set_cookie.split(";")]
+        self.assertEqual(set_cookie.split(";")[0], f"{TOKEN_COOKIE}={TOKEN}")
+        self.assertIn("httponly", parts)
+        self.assertIn("samesite=strict", parts)
+        self.assertIn("path=/", parts)
+        self.assertNotIn("secure", parts)
+        self.assertFalse(any(p.startswith(("max-age", "expires")) for p in parts))
+        # The client's jar now holds the cookie, so later requests pass.
+        self.assertEqual(self.client.get("/read").status_code, 200)
+
+    def test_sse_streams_with_cookie(self):
+        response = self.get("/sse", TOKEN)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "data: 1\n\ndata: 2\n\n")
+
+    WS_URL = "ws://127.0.0.1:8765/ws"
+
+    def test_websocket_refused_without_cookie(self):
+        for headers in ({}, {"Cookie": f"{TOKEN_COOKIE}=wrong"}):
+            with self.assertRaises(WebSocketDisconnect) as caught:
+                self.client.websocket_connect(self.WS_URL, headers=headers).__enter__()
+            self.assertEqual(caught.exception.code, 1008)
+
+    def test_websocket_accepted_with_cookie(self):
+        headers = {"Cookie": f"{TOKEN_COOKIE}={TOKEN}"}
+        with self.client.websocket_connect(self.WS_URL, headers=headers) as ws:
+            self.assertEqual(ws.receive_text(), "hi")
+
+
+class TokenGateWithHostGuardTests(TokenGateTests):
+    ALLOWED_HOSTS = "127.0.0.1,localhost"
+
+    def test_bad_host_gets_400_before_token_check(self):
+        response = self.get("/read", headers={"Host": "rebind.evil.example"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_foreign_origin_gets_403_before_token_check(self):
+        response = self.client.post(
+            "/write", headers={"Origin": "https://evil.example"}
+        )
+        self.assertEqual(response.status_code, 403)
 
 
 if __name__ == "__main__":

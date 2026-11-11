@@ -401,7 +401,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# Last so it runs first: Host and Origin checks, only when ONTHESPOT_ALLOWED_HOSTS is set.
+# Last so it runs first: Host and Origin checks and the token gate, each opt-in by env (see http_guard).
 install_http_guards(app, cors_origins)
 
 
