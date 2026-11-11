@@ -1,7 +1,9 @@
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -146,6 +148,16 @@ class ConfigLoadTests(unittest.TestCase):
     def test_unsafe_saved_value_is_replaced_by_default(self):
         instance = self._load("ffmpeg-unsafe", ["-i", "secret.txt", "-y"])
         self.assertEqual(instance.get("ffmpeg_args"), DEFAULT_ARGS)
+
+    def test_unsafe_saved_value_warning_names_argument_and_default(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self._load("ffmpeg-unsafe-warn", ["-q:a", "0", "-y"])
+        lines = [line for line in out.getvalue().splitlines() if "ffmpeg_args" in line]
+        self.assertEqual(len(lines), 1, out.getvalue())
+        self.assertTrue(lines[0].startswith("WARNING:"))
+        self.assertIn("'-y'", lines[0])
+        self.assertIn(f"default ffmpeg_args {DEFAULT_ARGS!r}", lines[0])
 
     def test_safe_saved_value_is_kept(self):
         instance = self._load("ffmpeg-safe", ["-q:a", "0"])

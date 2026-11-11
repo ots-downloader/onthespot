@@ -272,8 +272,10 @@ class Config:
             try:
                 validate_ffmpeg_args(validated_value)
             except ValueError as exc:
-                print(f"Unsafe ffmpeg_args ({exc}), loading default value...")
                 validated_value = list(self.__template_data.get("ffmpeg_args", []))
+                # Config loads before runtimedata adds the log handlers, so no logger
+                # reaches the app's log view yet; print to the console instead.
+                print(f"WARNING: saved ffmpeg_args refused: {exc}. Using the default ffmpeg_args {validated_value!r}.")
 
         return validated_value
 
