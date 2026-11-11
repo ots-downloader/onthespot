@@ -127,7 +127,8 @@ export async function resetOTSConfig(): Promise<OTSConfig> {
 }
 export async function updateOTSConfigValue<K extends keyof OTSConfig>(
   key: K,
-  value: OTSConfig[K]
+  value: OTSConfig[K],
+  onError?: (detail: string) => void
 ): Promise<boolean> {
   const payload = {
     [key]: value,
@@ -143,11 +144,11 @@ export async function updateOTSConfigValue<K extends keyof OTSConfig>(
 
   if (!response.ok) {
     const errorData = await response.json();
-    console.error(
-      errorData.detail 
-        ? (typeof errorData.detail === "string" ? errorData.detail : JSON.stringify(errorData.detail))
-        : `Failed to update setting '${String(key)}' (Status ${response.status})`
-    );
+    const detail = errorData.detail
+      ? (typeof errorData.detail === "string" ? errorData.detail : JSON.stringify(errorData.detail))
+      : `Failed to update setting '${String(key)}' (Status ${response.status})`;
+    console.error(detail);
+    onError?.(detail);
     return false
   } else {
     return response.ok

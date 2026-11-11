@@ -448,8 +448,9 @@ export default function App() {
   const handleUpdateConfigValue = async (
     key: string,
     value: any,
+    onError?: (detail: string) => void,
   ): Promise<boolean> => {
-    const ok = await updateOTSConfigValue(key, value);
+    const ok = await updateOTSConfigValue(key, value, onError);
     if (ok) {
       setConfig((prev) => ({ ...prev, [key]: value }));
       return true

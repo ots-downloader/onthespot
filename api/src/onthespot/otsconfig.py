@@ -12,6 +12,7 @@ from pydantic_core import PydanticUndefined
 
 from .basemodels import AppSettings
 from .credentials import CREDENTIAL_KEYS, CredentialStore
+from .ffmpeg_args import validate_ffmpeg_args
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +260,13 @@ class Config:
             else:
                 print(f"can't validate key or no default provided for: {key}, skipping...")
                 return None
+
+        if key == "ffmpeg_args":
+            try:
+                validate_ffmpeg_args(validated_value)
+            except ValueError as exc:
+                print(f"Unsafe ffmpeg_args ({exc}), loading default value...")
+                validated_value = list(self.__template_data.get("ffmpeg_args", []))
 
         return validated_value
 

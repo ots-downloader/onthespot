@@ -65,6 +65,7 @@ from .export_locations import (
     set_playlist_backup_directory,
     write_export_file,
 )
+from .ffmpeg_args import validate_ffmpeg_args
 from .library import (
     export_index,
     import_index,
@@ -1001,6 +1002,14 @@ async def update_partial_config(patch_data: dict):
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Invalid value for field '{key}': {exc.errors()}",
             )
+
+        # These go straight onto the ffmpeg command line, so refuse anything
+        # that could name a file, URL or output.
+        if key == "ffmpeg_args":
+            try:
+                validate_ffmpeg_args(validated_value)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # 3. Store the validated value
         result = config.set(key, validated_value)

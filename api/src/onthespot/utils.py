@@ -37,6 +37,7 @@ from PIL import Image
 
 from .basemodels import QueueItem
 from .constants import HTTP_TIMEOUT, ItemStatus
+from .ffmpeg_args import validate_ffmpeg_args
 from .otsconfig import config
 from .runtimedata import (
     download_queue,
@@ -595,6 +596,15 @@ def run_ffmpeg(command: list) -> None:
         subprocess.check_call(command, shell=False)
 
 
+def _user_ffmpeg_args():
+    """Return the user's extra ffmpeg arguments, or none if they are unsafe."""
+    try:
+        return validate_ffmpeg_args(config.get("ffmpeg_args") or [])
+    except ValueError as exc:
+        logger.warning(f"Ignoring unsafe ffmpeg_args setting: {exc}")
+        return []
+
+
 def convert_audio_format(filename, target_file_path, bitrate: int, temp_format, force_bitrate=False):
     """Re-encode or copy *filename* to the target format via ffmpeg.
 
@@ -633,8 +643,7 @@ def convert_audio_format(filename, target_file_path, bitrate: int, temp_format, 
             ]
 
         # Add user defined parameters
-        for param in config.get("ffmpeg_args"):
-            command.append(param)
+        command += _user_ffmpeg_args()
 
         # Add output parameter at last
         command += [target_file_path]
@@ -710,8 +719,7 @@ def convert_video_format(item, output_path, output_format, video_files, item_met
         command += ["-loglevel", "error", "-hide_banner", "-nostats"]
 
     # Add user defined parameters
-    for param in config.get("ffmpeg_args"):
-        command.append(param)
+    command += _user_ffmpeg_args()
 
     command += ["-c", "copy"]
     if output_format == "mp4":
