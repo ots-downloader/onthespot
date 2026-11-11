@@ -31,6 +31,16 @@ def build_app(allowed_hosts, token=None):
     def write():
         return {"ok": True}
 
+    # Stand-ins for the UI pages main.py serves and a GET route that changes state.
+    @app.get("/")
+    @app.get("/index.html")
+    def page():
+        return {"page": True}
+
+    @app.get("/queue/downloads/clear")
+    def clear():
+        return 0
+
     @app.get("/sse")
     def sse():
         return StreamingResponse(
@@ -188,6 +198,93 @@ class GuardsOnTests(unittest.TestCase):
             self.assertEqual(ws.receive_text(), "hi")
 
 
+NAVIGATE = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+IMAGE = {"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+
+
+def fetch_meta(site, base=None, **extra):
+    headers = {} if site is None else {"Sec-Fetch-Site": site}
+    return {**headers, **(base or {}), **extra}
+
+
+class FetchMetadataTests(unittest.TestCase):
+    """Sec-Fetch-Site rule; on only when ONTHESPOT_ALLOWED_HOSTS is set."""
+
+    def setUp(self):
+        self.client = TestClient(
+            build_app("127.0.0.1,localhost"), base_url="http://127.0.0.1:8765"
+        )
+
+    def status(self, method, path, headers):
+        return self.client.request(
+            method, path, headers=headers, follow_redirects=False
+        ).status_code
+
+    def test_cross_or_same_site_get_to_api_route_refused(self):
+        for site in ("cross-site", "same-site"):
+            for base in (IMAGE, NAVIGATE, {}):
+                headers = fetch_meta(site, base)
+                for path in ("/queue/downloads/clear", "/read"):
+                    self.assertEqual(self.status("GET", path, headers), 403, headers)
+
+    def test_cross_site_post_refused_even_without_origin(self):
+        self.assertEqual(self.status("POST", "/write", fetch_meta("cross-site")), 403)
+
+    def test_link_from_another_site_opens_ui_pages(self):
+        for site in ("cross-site", "same-site"):
+            for path in ("/", "/index.html"):
+                headers = fetch_meta(site, NAVIGATE)
+                self.assertEqual(self.status("GET", path, headers), 200, (site, path))
+
+    def test_ui_page_exemption_is_narrow(self):
+        cases = (
+            ("GET", "/", fetch_meta("cross-site", IMAGE)),  # not a navigation
+            (
+                "GET",
+                "/",
+                fetch_meta("cross-site", NAVIGATE, **{"Sec-Fetch-Dest": "iframe"}),
+            ),
+            ("GET", "/", fetch_meta("cross-site", {"Sec-Fetch-Mode": "navigate"})),
+            ("POST", "/", fetch_meta("cross-site", NAVIGATE)),
+            ("HEAD", "/", fetch_meta("cross-site", NAVIGATE)),
+            ("GET", "/assets/app.js", fetch_meta("cross-site", NAVIGATE)),
+        )
+        for method, path, headers in cases:
+            self.assertEqual(self.status(method, path, headers), 403, (method, headers))
+
+    def test_same_origin_none_and_missing_header_pass(self):
+        for site in ("same-origin", "none", None):
+            for base in (NAVIGATE, IMAGE, {}):
+                headers = fetch_meta(site, base)
+                self.assertEqual(
+                    self.status("GET", "/queue/downloads/clear", headers), 200
+                )
+                self.assertEqual(self.status("GET", "/", headers), 200)
+            self.assertEqual(self.status("POST", "/write", fetch_meta(site)), 200)
+
+    def test_cors_listed_origin_passes_from_another_site(self):
+        for site, origin in (
+            ("same-site", "http://localhost:3000"),
+            ("cross-site", "https://ui.example.org"),
+        ):
+            headers = fetch_meta(site, {"Sec-Fetch-Mode": "cors"}, Origin=origin)
+            self.assertEqual(self.status("GET", "/read", headers), 200, origin)
+            self.assertEqual(self.status("POST", "/write", headers), 200, origin)
+
+    def test_foreign_origin_from_another_site_refused(self):
+        headers = fetch_meta("cross-site", Origin="https://evil.example")
+        self.assertEqual(self.status("GET", "/read", headers), 403)
+
+    def test_guard_off_ignores_fetch_metadata(self):
+        for hosts in (None, " , "):
+            client = TestClient(build_app(hosts), base_url="http://127.0.0.1:8765")
+            headers = fetch_meta("cross-site", IMAGE)
+            self.assertEqual(
+                client.get("/queue/downloads/clear", headers=headers).status_code, 200
+            )
+            self.assertEqual(client.post("/write", headers=headers).status_code, 200)
+
+
 class TokenGateOffTests(unittest.TestCase):
     def test_unset_or_empty_token_installs_no_gate(self):
         for token in (None, ""):
@@ -284,6 +381,23 @@ class TokenGateWithHostGuardTests(TokenGateTests):
             "/write", headers={"Origin": "https://evil.example"}
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_auth_opens_from_launcher_typed_url_and_other_site(self):
+        # The launcher's browser start and a typed URL send "none"; a link sends
+        # cross-site. All three reach the token check.
+        for site in ("none", "cross-site", None):
+            self.client.cookies.clear()
+            headers = fetch_meta(site, NAVIGATE)
+            response = self.get(
+                "/auth", params={"t": TOKEN}, headers=headers, follow_redirects=False
+            )
+            self.assertEqual(response.status_code, 303, site)
+
+    def test_cross_site_navigation_to_api_route_refused_with_cookie(self):
+        headers = fetch_meta("cross-site", NAVIGATE)
+        response = self.get("/queue/downloads/clear", TOKEN, headers=headers)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.get("/", TOKEN, headers=headers).status_code, 200)
 
 
 if __name__ == "__main__":

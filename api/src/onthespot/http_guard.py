@@ -5,6 +5,11 @@ list of host names (no ports), e.g. ``127.0.0.1,localhost``.  With the variable
 unset or empty nothing is installed, so reverse-proxy setups that rewrite Host
 keep working unchanged.  An Origin passes only if it is in the CORS list or names
 an allowed host on the same host:port as the request's own Host header.
+With the same switch, a request whose Sec-Fetch-Site says another site started
+it is refused too, since a plain cross-site GET (an image tag, a link) carries
+no Origin and some GET routes change state.  Only a top-level page load of the
+UI ("/", "/index.html") or "/auth" may come from another site, so a link to the
+app still opens it.  No Sec-Fetch-Site header (curl, old browsers) passes.
 
 The token gate switches on only when ONTHESPOT_API_TOKEN is set and non-empty.
 The desktop launcher sets it to a fresh random URL-safe token on each start.
@@ -29,6 +34,8 @@ TOKEN_COOKIE = "onthespot_token"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
 _TOKEN_REFUSED = "Not signed in. Open OnTheSpot from the OnTheSpot launcher."
+_OTHER_SITE = frozenset({b"cross-site", b"same-site"})
+_PAGES = frozenset({"/", "/index.html", "/auth"})  # see main.py's web-ui mount
 
 
 class OriginCheckMiddleware:
@@ -63,8 +70,33 @@ class OriginCheckMiddleware:
         except ValueError:
             return False
 
+    def _other_site_refused(self, scope: Scope) -> bool:
+        """Refuse an http request another site started, unless it opens a UI page.
+
+        A cross-origin fetch from a CORS-listed origin sends Origin and passes.
+        """
+        headers = dict(scope["headers"])
+        if headers.get(b"sec-fetch-site") not in _OTHER_SITE:
+            return False
+        if (
+            scope["method"] == "GET"
+            and scope["path"] in _PAGES
+            and headers.get(b"sec-fetch-mode") == b"navigate"
+            and headers.get(b"sec-fetch-dest") == b"document"
+        ):
+            return False
+        origin = headers.get(b"origin")
+        return origin is None or not self._origin_allowed(
+            origin.decode("latin-1"), scope
+        )
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
+        if kind == "http" and self._other_site_refused(scope):
+            await PlainTextResponse("Cross-site request refused", status_code=403)(
+                scope, receive, send
+            )
+            return
         if kind == "websocket" or (
             kind == "http" and scope["method"] not in _SAFE_METHODS
         ):
