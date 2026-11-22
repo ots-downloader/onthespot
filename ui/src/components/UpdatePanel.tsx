@@ -2,7 +2,9 @@ import { AlertTriangle, Check, CheckCircle2, Copy, Download, ExternalLink, Refre
 import React, { useEffect, useState } from "react";
 import { copyToClipboard } from "../lib/clipboard";
 import { UpdateInfo } from "../types";
-import { Button, focusRing } from "./ui";
+import { cn } from "../lib/cn";
+import { Button } from "./ui";
+import { buttonBaseClass, buttonVariantClass, focusRing } from "./ui/Button";
 
 interface UpdatePanelProps {
   currentVersion: string;
@@ -134,7 +136,7 @@ export const UpdatePanel: React.FC<UpdatePanelProps> = ({ currentVersion, status
                   href={status.release_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`flex h-8 items-center gap-1.5 px-3 rounded-lg border border-line-strong bg-surface text-fg text-xs font-medium hover:bg-raised transition ${focusRing}`}
+                  className={cn(buttonBaseClass, focusRing, buttonVariantClass.secondary, "h-8 gap-1.5 px-3 text-xs")}
                 >
                   <ExternalLink className="w-3 h-3" /> Release notes
                 </a>
