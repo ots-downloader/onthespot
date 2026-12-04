@@ -177,6 +177,49 @@ class SourceVersionTests(unittest.TestCase):
             self.assertEqual(Config().get("version"), "v2.0.5-4-g14eda2c")
 
 
+class BuildVersionFileTests(unittest.TestCase):
+    def setUp(self):
+        # A stand-in for the file a Docker build writes, so no test touches
+        # the source tree, and a stub for git.
+        self.build_file = TEST_ROOT / "build-version-file" / "_build_version"
+        self.build_file.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(self.build_file.unlink, missing_ok=True)
+        for patcher in (
+            patch.object(otsconfig, "_BUILD_VERSION_FILE", str(self.build_file)),
+            patch.object(otsconfig, "_source_version", return_value="v2.0.5-4-g14eda2c"),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _version(self, variable=None):
+        env = {
+            "ONTHESPOTDIR": str(TEST_ROOT / "build-file-config"),
+            "ONTHESPOTCACHEDIR": str(TEST_ROOT / "build-file-cache"),
+        }
+        with patch.dict(os.environ, env):
+            os.environ.pop("ONTHESPOT_VERSION", None)
+            if variable is not None:
+                os.environ["ONTHESPOT_VERSION"] = variable
+            return Config().get("version")
+
+    def test_build_file_is_used_when_the_variable_is_blank(self):
+        self.build_file.write_text("v2.0.6-2-gabc1234\n", encoding="utf-8")
+        self.assertEqual(self._version(), "v2.0.6-2-gabc1234")
+        self.assertEqual(self._version("  "), "v2.0.6-2-gabc1234")
+
+    def test_variable_wins_over_the_build_file(self):
+        self.build_file.write_text("v2.0.6-2-gabc1234\n", encoding="utf-8")
+        self.assertEqual(self._version("v2.0.7"), "v2.0.7")
+
+    def test_empty_build_file_is_ignored(self):
+        self.build_file.write_text(" \n", encoding="utf-8")
+        self.assertEqual(self._version(), "v2.0.5-4-g14eda2c")
+
+    def test_no_build_file_falls_through_to_the_source_version(self):
+        self.assertFalse(self.build_file.exists())
+        self.assertEqual(self._version(), "v2.0.5-4-g14eda2c")
+
+
 class ConfigSetTests(unittest.TestCase):
     def setUp(self):
         with patch.dict(

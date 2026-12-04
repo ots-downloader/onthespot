@@ -163,3 +163,7 @@ node_modules/
 # virtual environments and installed modules ignored, but commit these files.
 !api/uv.lock
 !ui/package-lock.json
+
+# The Docker build writes this into the image. A copy in a checkout would
+# override the version git reports.
+api/src/onthespot/_build_version
