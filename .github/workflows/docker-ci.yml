@@ -45,6 +45,8 @@ jobs:
           # Full history and tags, so git describe can name the edge version.
           # It matches v<digit> tags only: the old "dev" tag holds no version.
           fetch-depth: 0
+          # The build context holds .git, so keep the token out of it.
+          persist-credentials: false
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -102,6 +104,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
+          # A path context, so the Dockerfile's version stage can mount .git.
           context: .
           platforms: linux/amd64,linux/arm64
           push: true

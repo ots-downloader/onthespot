@@ -1,4 +1,5 @@
-.git
+# .git stays in the context: the Dockerfile's version stage mounts it to
+# name the build. So no stage may COPY . . or .git would land in the image.
 .github
 .codex
 .idea

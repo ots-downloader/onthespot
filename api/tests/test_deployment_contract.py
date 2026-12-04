@@ -29,7 +29,7 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertIn("image: onthespot:local", compose_build)
         self.assertIn("build:", compose_build)
         self.assertIn("pull_policy: build", compose_build)
-        self.assertIn("ONTHESPOT_VERSION: ${ONTHESPOT_VERSION:-dev}", compose_build)
+        self.assertIn("ONTHESPOT_VERSION: ${ONTHESPOT_VERSION:-}", compose_build)
 
     def test_compose_build_matches_compose_apart_from_the_build(self):
         # compose.build.yml is used on its own, so it must keep every other
@@ -67,7 +67,9 @@ class DeploymentContractTests(unittest.TestCase):
         dockerfile = (REPOSITORY_ROOT / "Dockerfile").read_text(encoding="utf-8")
         workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "docker-ci.yml").read_text(encoding="utf-8")
 
-        self.assertIn("ARG ONTHESPOT_VERSION=dev", dockerfile)
+        # Blank by default, so a local build falls through to the version file.
+        self.assertIn("ARG ONTHESPOT_VERSION=", dockerfile.splitlines())
+        self.assertNotIn("ARG ONTHESPOT_VERSION=dev", dockerfile)
         self.assertIn("ENV ONTHESPOT_VERSION=$ONTHESPOT_VERSION", dockerfile)
         self.assertIn("ONTHESPOT_VERSION=${{ steps.version.outputs.version }}", workflow)
         self.assertIn('git describe --tags --match "v[0-9]*" --abbrev=7', workflow)
@@ -78,6 +80,27 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertIn("ref: ${{ inputs.ref }}", workflow)
         self.assertNotIn("branches: [fastapi-dev]", workflow)
         self.assertNotIn("\n  push:\n", workflow)
+
+    def test_local_build_names_its_version_from_git(self):
+        dockerfile = (REPOSITORY_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        dockerignore = (REPOSITORY_ROOT / ".dockerignore").read_text(encoding="utf-8")
+        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "docker-ci.yml").read_text(encoding="utf-8")
+
+        self.assertRegex(dockerfile, r"FROM --platform=\$BUILDPLATFORM alpine:3\.\d+ AS version\n")
+        # The whole context, not source=.git, so a zip download still builds.
+        self.assertIn("RUN --mount=type=bind,target=/src \\\n", dockerfile)
+        self.assertNotIn("source=.git", dockerfile)
+        self.assertIn("g describe --tags --match 'v[0-9]*' --abbrev=7", dockerfile)
+        self.assertIn('echo "${v:-dev}" > /version', dockerfile)
+        copy = "COPY --from=version /version /app/app/onthespot/_build_version\n"
+        self.assertIn(copy, dockerfile)
+        # Last, so a new commit rebuilds no layer after it.
+        self.assertNotRegex(dockerfile.split(copy)[1], r"(?m)^(RUN|COPY|ADD) ")
+        # The version stage mounts .git, so nothing may copy the whole
+        # context into an image, and CI must not leave its token in .git.
+        self.assertNotIn(".git", dockerignore.splitlines())
+        self.assertNotRegex(dockerfile, r"(?m)^COPY (--\S+ )*\. ")
+        self.assertIn("persist-credentials: false", workflow)
 
     def test_private_runtime_data_is_excluded_from_image_context(self):
         dockerignore = (REPOSITORY_ROOT / ".dockerignore").read_text(encoding="utf-8")
