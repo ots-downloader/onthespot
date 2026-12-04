@@ -59,7 +59,6 @@ def cache_dir():
 # The checkout root: api/src/onthespot/ is three folders below it.
 _REPOSITORY_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
-# A local Docker build writes the version it read from git here.
 _BUILD_VERSION_FILE = os.path.join(os.path.dirname(__file__), "_build_version")
 
 
