@@ -105,12 +105,19 @@ class DeploymentContractTests(unittest.TestCase):
     def test_private_runtime_data_is_excluded_from_image_context(self):
         dockerignore = (REPOSITORY_ROOT / ".dockerignore").read_text(encoding="utf-8")
 
-        ignored_entries = set(dockerignore.splitlines())
-        self.assertIn(".env", ignored_entries)
-        self.assertIn("otsdata", ignored_entries)
-        self.assertIn("**/.venv", ignored_entries)
-        self.assertNotIn("api/uv.lock", ignored_entries)
-        self.assertNotIn("ui/package-lock.json", ignored_entries)
+        patterns = [line.strip() for line in dockerignore.splitlines() if line.strip() and not line.startswith("#")]
+        # An allow-list: everything is out (otsdata, a music folder, any
+        # untracked file) except the folders the build needs.
+        self.assertEqual(patterns[0], "*")
+        included = [index for index, pattern in enumerate(patterns) if pattern.startswith("!")]
+        self.assertEqual({patterns[index][1:] for index in included}, {".git", "api", "ui", "docker"})
+        # Private files stay out of those folders too. Each line must come
+        # after the last "!" line, or that line would let them back in.
+        for private in ("**/.env", "**/.venv", "**/node_modules", "**/__pycache__"):
+            self.assertIn(private, patterns)
+            self.assertGreater(patterns.index(private), max(included))
+        self.assertNotIn("api/uv.lock", patterns)
+        self.assertNotIn("ui/package-lock.json", patterns)
 
     def test_entrypoint_is_a_posix_script_with_lf_endings(self):
         # A CRLF shebang ("/bin/sh\r") stops the container from starting.
