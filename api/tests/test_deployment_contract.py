@@ -91,6 +91,8 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertIn("RUN --mount=type=bind,target=/src \\\n", dockerfile)
         self.assertNotIn("source=.git", dockerfile)
         self.assertIn("g describe --tags --match 'v[0-9]*' --abbrev=7", dockerfile)
+        # An all-space build argument counts as blank, so git still names it.
+        self.assertIn("v=$(printf '%s' \"$ONTHESPOT_VERSION\" | tr -d '[:space:]');", dockerfile)
         self.assertIn('echo "${v:-dev}" > /version', dockerfile)
         copy = "COPY --from=version /version /app/app/onthespot/_build_version\n"
         self.assertIn(copy, dockerfile)

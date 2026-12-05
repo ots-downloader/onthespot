@@ -26,13 +26,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 # git describe output, or dev-<sha> with no version tags. It mounts the whole
 # context, not just .git, so a zip download with no .git still builds and
 # reports "dev". A git worktree's .git is a file that points outside the
-# context, so it also reports "dev", with a warning.
+# context, so it also reports "dev", with a warning. A blank or all-space
+# ONTHESPOT_VERSION counts as unset.
 FROM --platform=$BUILDPLATFORM alpine:3.25 AS version
 RUN apk add --no-cache git
 ARG ONTHESPOT_VERSION=
 RUN --mount=type=bind,target=/src \
     g() { git -c safe.directory='*' -C /src "$@" 2>/dev/null; }; \
-    v="$ONTHESPOT_VERSION"; \
+    v=$(printf '%s' "$ONTHESPOT_VERSION" | tr -d '[:space:]'); \
     if [ -z "$v" ] && [ -e /src/.git ]; then \
       v=$(g describe --tags --match 'v[0-9]*' --abbrev=7) \
         || { s=$(g rev-parse --short=7 HEAD) && v="dev-$s"; } \
