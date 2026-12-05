@@ -120,6 +120,14 @@ at a commit. To override it, set `ONTHESPOT_VERSION` for that one command.
 Do not put it in `.env`: the value would stay the same across later builds,
 and the app would then ask you to update when you already have.
 
+If you build from a fork, fetch the upstream tags first, or set
+`ONTHESPOT_VERSION`. Old tags give an old version, and the app then offers an
+update you already have.
+
+```bash
+git fetch https://github.com/ots-downloader/onthespot.git --tags
+```
+
 Building needs BuildKit, the default in Docker Engine 23+ and Compose v2.
 
 > [!WARNING]
@@ -233,9 +241,11 @@ The app reports its version in one of these ways:
   reports `dev-` and the commit, such as `dev-14eda2c`; a copy with no git
   reports `dev`.
 - A local Docker build from a clone: the same form, read from git at build
-  time. A shallow clone or a clone with no version tags reports `dev-` and
-  the commit. A zip download or a git worktree reports `dev`. If
-  `ONTHESPOT_VERSION` was set at build time, its value wins.
+  time. A clone with no version tag in the history it holds, such as a
+  shallow clone that stops short of the last tag, reports `dev-` and the
+  commit. A fork without the newest upstream tags reports an old version. A
+  zip download or a git worktree reports `dev`. If `ONTHESPOT_VERSION` was set
+  at build time, its value wins.
 
 `dev` and `dev-…` builds are never offered updates; all others are offered the
 next release. The version replaces any version saved in an older config volume
