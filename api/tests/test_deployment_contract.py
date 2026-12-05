@@ -113,11 +113,14 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertEqual(patterns[0], "*")
         included = [index for index, pattern in enumerate(patterns) if pattern.startswith("!")]
         self.assertEqual({patterns[index][1:] for index in included}, {".git", "api", "ui", "docker"})
-        # Private files stay out of those folders too. Each line must come
-        # after the last "!" line, or that line would let them back in.
+        # .git comes last, so no line can drop a file inside it: a branch
+        # named fix/crash.log is a file under .git/refs.
+        self.assertEqual(patterns[-1], "!.git")
+        # Private files stay out of the source folders. Each line must come
+        # after the folder's "!" line, or that line would let them back in.
         for private in ("**/.env", "**/.venv", "**/node_modules", "**/__pycache__"):
             self.assertIn(private, patterns)
-            self.assertGreater(patterns.index(private), max(included))
+            self.assertGreater(patterns.index(private), max(included[:-1]))
         self.assertNotIn("api/uv.lock", patterns)
         self.assertNotIn("ui/package-lock.json", patterns)
 

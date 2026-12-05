@@ -3,7 +3,6 @@
 # that reaches the builder. No stage may COPY the whole context: .git would
 # land in the image.
 *
-!.git
 !api
 !ui
 !docker
@@ -23,3 +22,8 @@ ui/dist
 **/.idea
 **/.vscode
 **/*.log
+
+# .git comes last, so no line above can drop a file inside it. A branch
+# named fix/crash.log is a file under .git/refs; without it the build
+# cannot name its version.
+!.git
