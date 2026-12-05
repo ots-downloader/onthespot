@@ -99,7 +99,7 @@ class DeploymentContractTests(unittest.TestCase):
         # The version stage mounts .git, so nothing may copy the whole
         # context into an image, and CI must not leave its token in .git.
         self.assertNotIn(".git", dockerignore.splitlines())
-        self.assertNotRegex(dockerfile, r"(?m)^COPY (--\S+ )*\. ")
+        self.assertNotRegex(dockerfile, r"(?m)^(COPY|ADD) (--\S+ )*\.(/|\s)")
         self.assertIn("persist-credentials: false", workflow)
 
     def test_private_runtime_data_is_excluded_from_image_context(self):
