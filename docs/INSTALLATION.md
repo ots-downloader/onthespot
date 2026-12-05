@@ -165,8 +165,11 @@ over Tailscale or any remote setup. It needs no open port and no helper script.
 The account must be Spotify Premium. To replace saved credentials that no
 longer work, sign in again with the same account.
 
-The older "Remote access" companion option is deprecated. It still works in this
-release and goes away in the next one.
+The older "Remote access" companion option is gone. v2.0.4 removed it from the
+Accounts page and removed its `/companion` helper folder from this branch. A
+container on v2.0.3 or older still shows the companion steps, but they fail
+because the helper is no longer here. Update the container and use **Sign in
+with Spotify**.
 
 Playlist sorting uses Spotify OAuth, which is separate from the download
 worker login. Local installations can use the displayed `127.0.0.1` callback.
