@@ -105,6 +105,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # The image build mounts .git; keep the job token out of it.
+          persist-credentials: false
 
       - name: Build the single-process image
         run: docker build --tag ots-dl:${{ github.sha }} .

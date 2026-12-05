@@ -112,21 +112,22 @@ Clone the repository and build with `compose.build.yml`:
 ```bash
 git clone --branch fastapi-dev --single-branch https://github.com/ots-downloader/onthespot.git
 cd onthespot
-ONTHESPOT_VERSION=$(git describe --tags --match "v[0-9]*" --abbrev=7) docker compose -f compose.build.yml up -d --build
-```
-
-In PowerShell:
-
-```powershell
-$env:ONTHESPOT_VERSION = git describe --tags --match "v[0-9]*" --abbrev=7
 docker compose -f compose.build.yml up -d --build
-Remove-Item Env:ONTHESPOT_VERSION
 ```
 
-`ONTHESPOT_VERSION` names the build, so a bug report can point at a commit.
-The build cannot read git itself; without the variable the app reports `dev`.
+The build reads the version from the clone's git, so a bug report can point
+at a commit. Edits you have not committed do not show in it. To override
+it, set `ONTHESPOT_VERSION` for that one command.
 Do not put it in `.env`: the value would stay the same across later builds,
 and the app would then ask you to update when you already have.
+
+If you build from a fork, fetch the upstream tags first, or set
+`ONTHESPOT_VERSION`. Old tags give an old version, and the app then offers an
+update you already have.
+
+```bash
+git fetch https://github.com/ots-downloader/onthespot.git --tags
+```
 
 Building needs BuildKit, the default in Docker Engine 23+ and Compose v2.
 
@@ -240,7 +241,12 @@ The app reports its version in one of these ways:
 - A source run: the same form, read from git. A clone with no version tags
   reports `dev-` and the commit, such as `dev-14eda2c`; a copy with no git
   reports `dev`.
-- A local Docker build: what `ONTHESPOT_VERSION` held at build time, or `dev`.
+- A local Docker build from a clone: the same form, read from git at build
+  time. A clone with no version tag in the history it holds, such as a
+  shallow clone that stops short of the last tag, reports `dev-` and the
+  commit. A fork without the newest upstream tags reports an old version. A
+  zip download or a git worktree reports `dev`. If `ONTHESPOT_VERSION` was set
+  at build time, its value wins.
 
 `dev` and `dev-…` builds are never offered updates; all others are offered the
 next release. The version replaces any version saved in an older config volume

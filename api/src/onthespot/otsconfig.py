@@ -59,6 +59,17 @@ def cache_dir():
 # The checkout root: api/src/onthespot/ is three folders below it.
 _REPOSITORY_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
+_BUILD_VERSION_FILE = os.path.join(os.path.dirname(__file__), "_build_version")
+
+
+def _build_version() -> str | None:
+    """Return the version a Docker build wrote beside this module, or None."""
+    try:
+        with open(_BUILD_VERSION_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
 
 def _source_version() -> str | None:
     """Name a source checkout's version the way CI names an :edge image.
@@ -117,11 +128,12 @@ class Config:
             print(f"Failed to load default config file: {self.__default_cfg_path}, using empty template")
             self.__template_data = {}
 
-        # The build sets ONTHESPOT_VERSION to the release tag, or git describe
-        # output for edge images; a source run asks git. With neither, the
-        # template's "dev" stays. Setting it on the template covers start-up,
-        # a fresh config and a settings reset.
-        version = os.environ.get("ONTHESPOT_VERSION", "").strip() or _source_version()
+        # CI sets ONTHESPOT_VERSION to the release tag, or git describe output
+        # for edge images. A local Docker build writes git describe output to
+        # _build_version, and a source run asks git. With none, the template's
+        # "dev" stays. Setting it on the template covers start-up, a fresh
+        # config and a settings reset.
+        version = os.environ.get("ONTHESPOT_VERSION", "").strip() or _build_version() or _source_version()
         if version:
             self.__template_data["version"] = version
 

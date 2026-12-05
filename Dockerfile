@@ -21,6 +21,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/* \
     && uv sync --no-install-project --no-dev
 
+# Name the app version once, on the build machine's own platform. CI passes
+# ONTHESPOT_VERSION, so git is not asked. A local build asks the clone's git:
+# git describe output, or dev-<sha> with no version tags. It mounts the whole
+# context, not just .git, so a zip download with no .git still builds and
+# reports "dev". A git worktree's .git is a file that points outside the
+# context, so it also reports "dev". The warning for that shows only in plain
+# build output (--progress=plain). A blank or all-space ONTHESPOT_VERSION
+# counts as unset.
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS version
+RUN apk add --no-cache git
+ARG ONTHESPOT_VERSION=
+RUN --mount=type=bind,target=/src \
+    g() { git -c safe.directory='*' -C /src "$@" 2>/dev/null; }; \
+    v=$(printf '%s' "$ONTHESPOT_VERSION" | tr -d '[:space:]'); \
+    if [ -z "$v" ] && [ -e /src/.git ]; then \
+      v=$(g describe --tags --match 'v[0-9]*' --abbrev=7) \
+        || { s=$(g rev-parse --short=7 HEAD) && v="dev-$s"; } \
+        || echo "version: cannot read .git (worktree or submodule?); set ONTHESPOT_VERSION" >&2; \
+    fi; \
+    echo "${v:-dev}" > /version
+
 # One runtime process serves both FastAPI and the compiled frontend.
 FROM python:3.12-slim AS runtime
 
@@ -63,11 +84,13 @@ EXPOSE 6767 6768
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:6767/system/rate-limit', timeout=4)"]
 
-# CI passes the release tag, or git describe output for :edge. A local
-# build reports what compose.build.yml passes, or "dev".
-# Kept last so a new version reuses every cached layer above.
-ARG ONTHESPOT_VERSION=dev
+# CI passes the release tag, or git describe output for :edge, and the app
+# reads that first. A local build leaves it blank, so the app reads the file
+# the version stage wrote. Kept last so a new version or commit reuses every
+# cached layer above.
+ARG ONTHESPOT_VERSION=
 ENV ONTHESPOT_VERSION=$ONTHESPOT_VERSION
+COPY --from=version /version /app/app/onthespot/_build_version
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 

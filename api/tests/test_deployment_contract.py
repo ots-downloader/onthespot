@@ -29,7 +29,7 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertIn("image: onthespot:local", compose_build)
         self.assertIn("build:", compose_build)
         self.assertIn("pull_policy: build", compose_build)
-        self.assertIn("ONTHESPOT_VERSION: ${ONTHESPOT_VERSION:-dev}", compose_build)
+        self.assertIn("ONTHESPOT_VERSION: ${ONTHESPOT_VERSION:-}", compose_build)
 
     def test_compose_build_matches_compose_apart_from_the_build(self):
         # compose.build.yml is used on its own, so it must keep every other
@@ -67,7 +67,9 @@ class DeploymentContractTests(unittest.TestCase):
         dockerfile = (REPOSITORY_ROOT / "Dockerfile").read_text(encoding="utf-8")
         workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "docker-ci.yml").read_text(encoding="utf-8")
 
-        self.assertIn("ARG ONTHESPOT_VERSION=dev", dockerfile)
+        # Blank by default, so a local build falls through to the version file.
+        self.assertIn("ARG ONTHESPOT_VERSION=", dockerfile.splitlines())
+        self.assertNotIn("ARG ONTHESPOT_VERSION=dev", dockerfile)
         self.assertIn("ENV ONTHESPOT_VERSION=$ONTHESPOT_VERSION", dockerfile)
         self.assertIn("ONTHESPOT_VERSION=${{ steps.version.outputs.version }}", workflow)
         self.assertIn('git describe --tags --match "v[0-9]*" --abbrev=7', workflow)
@@ -79,15 +81,48 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertNotIn("branches: [fastapi-dev]", workflow)
         self.assertNotIn("\n  push:\n", workflow)
 
+    def test_local_build_names_its_version_from_git(self):
+        dockerfile = (REPOSITORY_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        dockerignore = (REPOSITORY_ROOT / ".dockerignore").read_text(encoding="utf-8")
+        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "docker-ci.yml").read_text(encoding="utf-8")
+
+        self.assertRegex(dockerfile, r"FROM --platform=\$BUILDPLATFORM alpine:3\.\d+ AS version\n")
+        # The whole context, not source=.git, so a zip download still builds.
+        self.assertIn("RUN --mount=type=bind,target=/src \\\n", dockerfile)
+        self.assertNotIn("source=.git", dockerfile)
+        self.assertIn("g describe --tags --match 'v[0-9]*' --abbrev=7", dockerfile)
+        # An all-space build argument counts as blank, so git still names it.
+        self.assertIn("v=$(printf '%s' \"$ONTHESPOT_VERSION\" | tr -d '[:space:]');", dockerfile)
+        self.assertIn('echo "${v:-dev}" > /version', dockerfile)
+        copy = "COPY --from=version /version /app/app/onthespot/_build_version\n"
+        self.assertIn(copy, dockerfile)
+        # Last, so a new commit rebuilds no layer after it.
+        self.assertNotRegex(dockerfile.split(copy)[1], r"(?m)^(RUN|COPY|ADD) ")
+        # The version stage mounts .git, so nothing may copy the whole
+        # context into an image, and CI must not leave its token in .git.
+        self.assertNotIn(".git", dockerignore.splitlines())
+        self.assertNotRegex(dockerfile, r"(?m)^(COPY|ADD) (--\S+ )*\.(/|\s)")
+        self.assertIn("persist-credentials: false", workflow)
+
     def test_private_runtime_data_is_excluded_from_image_context(self):
         dockerignore = (REPOSITORY_ROOT / ".dockerignore").read_text(encoding="utf-8")
 
-        ignored_entries = set(dockerignore.splitlines())
-        self.assertIn(".env", ignored_entries)
-        self.assertIn("otsdata", ignored_entries)
-        self.assertIn("**/.venv", ignored_entries)
-        self.assertNotIn("api/uv.lock", ignored_entries)
-        self.assertNotIn("ui/package-lock.json", ignored_entries)
+        patterns = [line.strip() for line in dockerignore.splitlines() if line.strip() and not line.startswith("#")]
+        # An allow-list: everything is out (otsdata, a music folder, any
+        # untracked file) except the folders the build needs.
+        self.assertEqual(patterns[0], "*")
+        included = [index for index, pattern in enumerate(patterns) if pattern.startswith("!")]
+        self.assertEqual({patterns[index][1:] for index in included}, {".git", "api", "ui", "docker"})
+        # .git comes last, so no line can drop a file inside it: a branch
+        # named fix/crash.log is a file under .git/refs.
+        self.assertEqual(patterns[-1], "!.git")
+        # Private files stay out of the source folders. Each line must come
+        # after the folders' "!" lines, or those lines would let them back in.
+        for private in ("**/.env", "**/.venv", "**/node_modules", "**/__pycache__"):
+            self.assertIn(private, patterns)
+            self.assertGreater(patterns.index(private), max(included[:-1]))
+        self.assertNotIn("api/uv.lock", patterns)
+        self.assertNotIn("ui/package-lock.json", patterns)
 
     def test_entrypoint_is_a_posix_script_with_lf_endings(self):
         # A CRLF shebang ("/bin/sh\r") stops the container from starting.

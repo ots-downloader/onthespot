@@ -1,20 +1,29 @@
-.git
-.github
-.codex
-.idea
-.vscode
-**/.DS_Store
+# An allow-list: ignore everything, then let back in only what the build
+# needs. The version stage mounts the whole context, so this list is all
+# that reaches the builder. No stage may COPY the whole context: .git would
+# land in the image.
+*
+!api
+!ui
+!docker
+
+# Keep caches, build output and private files out of those folders. These
+# lines must come after the ones above.
+**/.env
+**/.venv
+**/node_modules
+ui/dist
 **/__pycache__
 **/*.py[cod]
 **/.pytest_cache
 **/.ruff_cache
 **/.mypy_cache
-**/.venv
-**/node_modules
-ui/dist
-otsdata
-downloads
-release
-build
-*.log
-.env
+**/.DS_Store
+**/.idea
+**/.vscode
+**/*.log
+
+# .git comes last, so no line above can drop a file inside it. A branch
+# named fix/crash.log is a file under .git/refs; without that file the
+# build cannot name its version.
+!.git
