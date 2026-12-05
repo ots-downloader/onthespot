@@ -117,7 +117,7 @@ class DeploymentContractTests(unittest.TestCase):
         # named fix/crash.log is a file under .git/refs.
         self.assertEqual(patterns[-1], "!.git")
         # Private files stay out of the source folders. Each line must come
-        # after the folder's "!" line, or that line would let them back in.
+        # after the folders' "!" lines, or those lines would let them back in.
         for private in ("**/.env", "**/.venv", "**/node_modules", "**/__pycache__"):
             self.assertIn(private, patterns)
             self.assertGreater(patterns.index(private), max(included[:-1]))

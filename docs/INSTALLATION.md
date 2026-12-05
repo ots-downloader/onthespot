@@ -116,7 +116,8 @@ docker compose -f compose.build.yml up -d --build
 ```
 
 The build reads the version from the clone's git, so a bug report can point
-at a commit. Edits you have not committed do not show in it. To override it, set `ONTHESPOT_VERSION` for that one command.
+at a commit. Edits you have not committed do not show in it. To override
+it, set `ONTHESPOT_VERSION` for that one command.
 Do not put it in `.env`: the value would stay the same across later builds,
 and the app would then ask you to update when you already have.
 
