@@ -2,6 +2,10 @@ class TrackUnavailableError(Exception):
     """Raised when a track has no playable version (not a connection issue)."""
 
 
+class SpotifyAudioKeyRefusedError(RuntimeError):
+    """Raised when Spotify refuses an audio key request (non-retryable)."""
+
+
 class DownloadCancelled(Exception):
     """Raised when user cancels the download"""
 
