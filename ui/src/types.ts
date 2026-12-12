@@ -229,7 +229,7 @@ export interface PendingQueueItem {
   profile_name?: string;
   url?: string;
   status: PendingItemStatus;
-  created_at: string;
+  created_at?: string;
   error?: string;
   isrc?: string;
   explicit?: boolean;
