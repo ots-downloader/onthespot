@@ -139,6 +139,80 @@ class AppleMusicUrlTests(unittest.TestCase):
                 self.assertEqual(parsing.get_items(), [])
 
 
+class TidalUrlTests(unittest.TestCase):
+    def setUp(self):
+        parsing.replace_items([])
+        self.addCleanup(parsing.replace_items, [])
+
+    def assert_queued(self, url, item_type, item_id):
+        parsing.replace_items([])
+        self.assertTrue(parse_url(url))
+        self.assertEqual(
+            parsing.get_items(),
+            [
+                {
+                    "item_url": url,
+                    "item_service": "tidal",
+                    "item_type": item_type,
+                    "item_id": item_id,
+                }
+            ],
+        )
+
+    def test_link_with_title_gives_the_number_id(self):
+        for url, item_type in (
+            ("https://tidal.com/album/voodoo-epopeye/126775022", "album"),
+            ("https://tidal.com/track/voodoo-epopeye/126775022", "track"),
+            ("https://tidal.com/browse/album/voodoo-epopeye/126775022", "album"),
+            ("https://tidal.com/album/1989/126775022", "album"),
+        ):
+            with self.subTest(url=url):
+                self.assert_queued(url, item_type, "126775022")
+
+    def test_link_without_title(self):
+        for url in (
+            "https://tidal.com/album/126775022",
+            "https://tidal.com/browse/album/126775022",
+            "https://listen.tidal.com/album/126775022",
+            "https://www.tidal.com/album/126775022",
+        ):
+            with self.subTest(url=url):
+                self.assert_queued(url, "album", "126775022")
+
+    def test_share_link_gives_the_number_id(self):
+        for url, item_type in (
+            ("https://tidal.com/track/12345/u", "track"),
+            ("https://tidal.com/browse/track/12345/u", "track"),
+            ("https://tidal.com/album/12345?u", "album"),
+            ("https://tidal.com/album/some-title/12345?u", "album"),
+            ("https://tidal.com/album/some-title/12345/u", "album"),
+        ):
+            with self.subTest(url=url):
+                self.assert_queued(url, item_type, "12345")
+
+    def test_playlist_link_gives_the_uuid(self):
+        for url in (
+            "https://tidal.com/playlist/4261748a-4287-4758-aaab-6d5be3e99e52",
+            "https://tidal.com/browse/playlist/4261748a-4287-4758-aaab-6d5be3e99e52",
+            "https://listen.tidal.com/playlist/4261748a-4287-4758-aaab-6d5be3e99e52/u",
+        ):
+            with self.subTest(url=url):
+                self.assert_queued(url, "playlist", "4261748a-4287-4758-aaab-6d5be3e99e52")
+
+    def test_mix_link_gives_the_mix_id(self):
+        for url in (
+            "https://tidal.com/mix/001603cb31f2ae2ec39c3b8a2df7a4",
+            "https://tidal.com/browse/mix/001603cb31f2ae2ec39c3b8a2df7a4",
+            "https://listen.tidal.com/mix/001603cb31f2ae2ec39c3b8a2df7a4?u",
+        ):
+            with self.subTest(url=url):
+                self.assert_queued(url, "mix", "001603cb31f2ae2ec39c3b8a2df7a4")
+
+    def test_artist_link(self):
+        self.assert_queued("https://tidal.com/browse/artist/3528326", "artist", "3528326")
+        self.assert_queued("https://tidal.com/artist/some-name/3528326", "artist", "3528326")
+
+
 class UnroutableItemTests(unittest.TestCase):
     def setUp(self):
         parsing.replace_items([])
