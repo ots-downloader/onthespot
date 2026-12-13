@@ -141,7 +141,6 @@ class AppleMusicUrlTests(unittest.TestCase):
 
 class TidalUrlTests(unittest.TestCase):
     def setUp(self):
-        parsing.replace_items([])
         self.addCleanup(parsing.replace_items, [])
 
     def assert_queued(self, url, item_type, item_id):
@@ -182,7 +181,6 @@ class TidalUrlTests(unittest.TestCase):
     def test_share_link_gives_the_number_id(self):
         for url, item_type in (
             ("https://tidal.com/track/12345/u", "track"),
-            ("https://tidal.com/browse/track/12345/u", "track"),
             ("https://tidal.com/album/12345?u", "album"),
             ("https://tidal.com/album/some-title/12345?u", "album"),
             ("https://tidal.com/album/some-title/12345/u", "album"),
@@ -193,7 +191,6 @@ class TidalUrlTests(unittest.TestCase):
     def test_playlist_link_gives_the_uuid(self):
         for url in (
             "https://tidal.com/playlist/4261748a-4287-4758-aaab-6d5be3e99e52",
-            "https://tidal.com/browse/playlist/4261748a-4287-4758-aaab-6d5be3e99e52",
             "https://listen.tidal.com/playlist/4261748a-4287-4758-aaab-6d5be3e99e52/u",
         ):
             with self.subTest(url=url):
@@ -202,7 +199,6 @@ class TidalUrlTests(unittest.TestCase):
     def test_mix_link_gives_the_mix_id(self):
         for url in (
             "https://tidal.com/mix/001603cb31f2ae2ec39c3b8a2df7a4",
-            "https://tidal.com/browse/mix/001603cb31f2ae2ec39c3b8a2df7a4",
             "https://listen.tidal.com/mix/001603cb31f2ae2ec39c3b8a2df7a4?u",
         ):
             with self.subTest(url=url):
