@@ -11,6 +11,7 @@ from onthespot.playlist_automation import (  # noqa: E402
     PlaylistAutomationError,
     normalize_playlist_redirect_uri,
 )
+from onthespot.runtimedata import pending
 
 
 class ApiSmokeTests(unittest.TestCase):
@@ -96,6 +97,15 @@ class ApiSmokeTests(unittest.TestCase):
                 self.assertIsInstance(payload["items"], list)
                 self.assertEqual(payload["count"], len(payload["items"]))
                 self.assertNotIn("_queue", payload)
+
+    def test_clear_pending_empties_the_staged_list(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items(["a", "b"])
+
+        response = self.client.post("/queue/pending/clear")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/queue/pending").json()["count"], 0)
 
     def test_cross_service_search_returns_results_without_enqueueing(self):
         provider_result = {

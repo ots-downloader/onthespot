@@ -765,6 +765,17 @@ async def pending_action(lid: str, action: str):
                     return False
 
 
+@app.post("/queue/pending/clear")
+async def clear_pending_queue():
+    """
+    Endpoint to remove every item from the pending queue.
+
+    :return: True once the pending queue is empty.
+    """
+    pending.replace_items([])
+    return True
+
+
 @app.post("/queue/downloads/action")
 async def queue_action(lid: str, action: str):
     """
