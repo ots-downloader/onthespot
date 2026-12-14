@@ -1551,6 +1551,18 @@ async def download_logs():
     return FileResponse(log_path, media_type="text/plain", filename=file_name)
 
 
+@app.post("/logs/clear")
+async def clear_logs():
+    """
+    Endpoint to empty the log file.
+
+    :return: True once the log file is empty.
+    """
+    # The log handler opens the file in append mode, so it keeps writing from the start of the emptied file
+    open(config.get("_log_file"), "w").close()
+    return True
+
+
 # SSE Methods and endpoint
 _SSE_CONNECTION_LIFETIME_SECONDS = 5400
 
