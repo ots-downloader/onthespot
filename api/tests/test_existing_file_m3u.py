@@ -77,7 +77,8 @@ class ExistingPlaylistTrackTests(unittest.TestCase):
         self.assertEqual(self.item.item_status, ItemStatus.ALREADY_EXISTS)
         self.assertTrue(self.existing.exists())
         m3u = (self.root / "M3U" / "Road Trip by alice.m3u8").read_text(encoding="utf-8")
-        self.assertIn(str(self.existing), m3u)
+        self.assertIn(f"\n..{os.sep}Pendulum - Showdown.mp3\n", m3u)
+        self.assertNotIn(str(self.existing), m3u)
 
     def test_metadata_rewrite_gets_the_existing_path(self):
         self.values["overwrite_existing_metadata"] = True
