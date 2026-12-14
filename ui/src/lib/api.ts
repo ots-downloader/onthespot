@@ -440,11 +440,12 @@ export async function fetchPendingQueue(): Promise<PendingQueueItem[]> {
 
 
 export async function removePendingItems(pendingIds: string[]): Promise<boolean> {
-  const res = await request("/queue/pending/remove", {
-    method: "POST",
-    body: JSON.stringify({ pending_ids: pendingIds }),
-  });
-  return res.ok;
+  const responses = await Promise.all(
+    pendingIds.map((id) =>
+      request(`/queue/pending/action?lid=${encodeURIComponent(id)}&action=cancel`, { method: "POST" })
+    )
+  );
+  return responses.every((res) => res.ok);
 }
 
 export async function clearAllPending(): Promise<void> {
