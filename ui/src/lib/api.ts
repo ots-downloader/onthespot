@@ -440,12 +440,13 @@ export async function fetchPendingQueue(): Promise<PendingQueueItem[]> {
 
 
 export async function removePendingItems(pendingIds: string[]): Promise<boolean> {
-  const responses = await Promise.all(
+  // Wait for every request, so one network failure does not hide the rest
+  const results = await Promise.allSettled(
     pendingIds.map((id) =>
       request(`/queue/pending/action?lid=${encodeURIComponent(id)}&action=cancel`, { method: "POST" })
     )
   );
-  return responses.every((res) => res.ok);
+  return results.every((result) => result.status === "fulfilled" && result.value.ok);
 }
 
 export async function clearAllPending(): Promise<void> {
