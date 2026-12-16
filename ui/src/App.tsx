@@ -205,11 +205,18 @@ export default function App() {
           q,
           pQueue,
         ] = await Promise.all([
-          fetchDownloadQueue().catch(() => []),
-          fetchPendingQueue().catch(() => []),
+          fetchDownloadQueue().catch((err) => {
+            console.error("Could not refresh download queue", err);
+            return null;
+          }),
+          fetchPendingQueue().catch((err) => {
+            console.error("Could not refresh staged list", err);
+            return null;
+          }),
         ]);
-        setQueue(q);
-        setPendingQueue(pQueue);
+        // A failed fetch keeps the list that is on screen
+        if (q) setQueue(q);
+        if (pQueue) setPendingQueue(pQueue);
       } catch (err) {
         console.error("Initialization error", err);
       }

@@ -440,7 +440,7 @@ export async function fetchPendingQueue(): Promise<PendingQueueItem[]> {
 
 
 export async function removePendingItems(pendingIds: string[]): Promise<boolean> {
-  // Wait for every request, so one network failure does not hide the rest
+  // Promise.all would reject at the first failure, before the other removals finish
   const results = await Promise.allSettled(
     pendingIds.map((id) =>
       request(`/queue/pending/action?lid=${encodeURIComponent(id)}&action=cancel`, { method: "POST" })
