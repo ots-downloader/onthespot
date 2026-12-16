@@ -427,16 +427,25 @@ export async function fetchPendingQueue(): Promise<PendingQueueItem[]> {
   const res = await request("/queue/pending");
   if (!res.ok) throw new Error("Failed to fetch pending queue");
   const data = await res.json();
-  return Array.isArray(data.items) ? data.items : Object.values(data);
+  const items: DownloadQueueItem[] = Array.isArray(data.items) ? data.items : Object.values(data);
+  // The backend sends raw queue items, so fill in the fields the staged list reads
+  return items.map((item): PendingQueueItem => ({
+    ...item,
+    id: String(item.local_id),
+    status: item.error ? "error" : "ready",
+    format: item.download_profile.format.toUpperCase(),
+    bitrate: `${item.download_profile.bitrate} kbps`,
+  }));
 }
 
 
 export async function removePendingItems(pendingIds: string[]): Promise<boolean> {
-  const res = await request("/queue/pending/remove", {
-    method: "POST",
-    body: JSON.stringify({ pending_ids: pendingIds }),
-  });
-  return res.ok;
+  const responses = await Promise.all(
+    pendingIds.map((id) =>
+      request(`/queue/pending/action?lid=${encodeURIComponent(id)}&action=cancel`, { method: "POST" })
+    )
+  );
+  return responses.every((res) => res.ok);
 }
 
 export async function clearAllPending(): Promise<void> {

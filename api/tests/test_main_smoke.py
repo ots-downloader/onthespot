@@ -11,6 +11,7 @@ from onthespot.playlist_automation import (  # noqa: E402
     PlaylistAutomationError,
     normalize_playlist_redirect_uri,
 )
+from onthespot.runtimedata import get_logger, pending
 
 
 class ApiSmokeTests(unittest.TestCase):
@@ -96,6 +97,30 @@ class ApiSmokeTests(unittest.TestCase):
                 self.assertIsInstance(payload["items"], list)
                 self.assertEqual(payload["count"], len(payload["items"]))
                 self.assertNotIn("_queue", payload)
+
+    def test_clear_pending_empties_the_staged_list(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items(["a", "b"])
+
+        response = self.client.post("/queue/pending/clear")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/queue/pending").json()["count"], 0)
+
+    def test_clear_logs_empties_the_log_file(self):
+        log_path = config.get("_log_file")
+        with open(log_path, "a", encoding="utf-8") as log_file:
+            log_file.write("[2026-12-14 10:00:00,000 :: test :: test.py -> 1:test() :: INFO] -> clear me\n")
+
+        response = self.client.post("/logs/clear")
+        get_logger("test").error("written after clear")
+
+        self.assertEqual(response.status_code, 200)
+        with open(log_path, encoding="utf-8") as log_file:
+            contents = log_file.read()
+        self.assertNotIn("clear me", contents)
+        self.assertTrue(contents.startswith("["), contents[:80])
+        self.assertIn("written after clear", contents)
 
     def test_cross_service_search_returns_results_without_enqueueing(self):
         provider_result = {

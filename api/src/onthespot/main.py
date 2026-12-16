@@ -765,6 +765,17 @@ async def pending_action(lid: str, action: str):
                     return False
 
 
+@app.post("/queue/pending/clear")
+async def clear_pending_queue():
+    """
+    Endpoint to remove every item from the pending queue.
+
+    :return: True once the pending queue is empty.
+    """
+    pending.replace_items([])
+    return True
+
+
 @app.post("/queue/downloads/action")
 async def queue_action(lid: str, action: str):
     """
@@ -1538,6 +1549,18 @@ async def download_logs():
     log_path = config.get("_log_file")
     _directory, file_name = os.path.split(log_path)
     return FileResponse(log_path, media_type="text/plain", filename=file_name)
+
+
+@app.post("/logs/clear")
+async def clear_logs():
+    """
+    Endpoint to empty the log file.
+
+    :return: True once the log file is empty.
+    """
+    # The log handler opens the file in append mode, so it keeps writing from the start of the emptied file
+    open(config.get("_log_file"), "w").close()
+    return True
 
 
 # SSE Methods and endpoint
