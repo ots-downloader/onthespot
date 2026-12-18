@@ -47,6 +47,10 @@ class QueueBatch(BaseModel):
     profile_id: str | None = None
 
 
+class PendingRemove(BaseModel):
+    local_ids: list[int]
+
+
 class QueueVerify(BaseModel):
     local_ids: list[str] = []
     retry: bool = True
