@@ -30,7 +30,11 @@ from .api.registry import (
 from .basemodels import QueueItem
 from .constants import ItemStatus
 from .otsconfig import config
-from .resources.exceptions import DownloadCancelled, TrackUnavailableError
+from .resources.exceptions import (
+    DownloadCancelled,
+    SpotifyAudioKeyRefusedError,
+    TrackUnavailableError,
+)
 from .runtimedata import (
     download_queue,
     download_queue_lock,
@@ -281,6 +285,13 @@ class DownloadWorker:
                 except TrackUnavailableError:
                     logger.error("Track is unavailable", extra={"track_id": item_id})
                     item.error = "The service marked this item as unavailable."
+                    item.item_status = ItemStatus.UNAVAILABLE
+                    progress_hook(item, 0, item.item_status)
+                    requeue_item(item)
+                    continue
+                except SpotifyAudioKeyRefusedError as exc:
+                    logger.error("Spotify refused the audio key for '%s': %s", item_id, exc)
+                    item.error = "Spotify refused the audio key."
                     item.item_status = ItemStatus.UNAVAILABLE
                     progress_hook(item, 0, item.item_status)
                     requeue_item(item)

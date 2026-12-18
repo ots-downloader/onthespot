@@ -16,6 +16,7 @@ os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 import requests
 
 from onthespot import runtimedata, services_middleware
+from onthespot.resources.exceptions import SpotifyAudioKeyRefusedError
 
 
 class _FakeFeeder:
@@ -66,6 +67,7 @@ class DownloadSpotifyDeadSessionTests(unittest.TestCase):
         error = RuntimeError("Failed fetching audio key! gid: 00, fileId: 00")
         _token, reinit, exc = _download(error)
         reinit.assert_not_called()
+        self.assertIsInstance(exc, SpotifyAudioKeyRefusedError)
         self.assertIsInstance(exc, RuntimeError)
         self.assertIn("refused the audio key", str(exc))
         self.assertIs(exc.__cause__, error)

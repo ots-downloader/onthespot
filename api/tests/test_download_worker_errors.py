@@ -62,7 +62,12 @@ class FirstItemTests(unittest.TestCase):
             pending.put_nowait(item)
         thread = threading.Thread(target=self.worker.run, daemon=True)
         thread.start()
-        settled = (ItemStatus.FAILED, ItemStatus.DOWNLOADED, ItemStatus.ALREADY_EXISTS)
+        settled = (
+            ItemStatus.FAILED,
+            ItemStatus.DOWNLOADED,
+            ItemStatus.ALREADY_EXISTS,
+            ItemStatus.UNAVAILABLE,
+        )
         deadline = time.monotonic() + 5
         while thread.is_alive() and items[-1].item_status not in settled and time.monotonic() < deadline:
             thread.join(timeout=0.05)
@@ -130,6 +135,46 @@ class FirstItemTests(unittest.TestCase):
 
         self.assertTrue(existing.exists())
         self.assertEqual(item.item_status, ItemStatus.DOWNLOADED)
+
+    def test_spotify_refused_audio_key_marks_item_unavailable_without_retry(self):
+        item = queue_item(1, "spotify")
+        item.item_id = "0IVkP59yJ9GFF6B7IrvrxA"
+        with download_queue_lock:
+            download_queue[1] = item
+
+        class _RefusedFeeder:
+            def load(self, *args, **kwargs):
+                raise RuntimeError("Failed fetching audio key! gid: 00, fileId: 00")
+
+        class _RefusedSession:
+            def get_user_attribute(self, _key):
+                return "premium"
+
+            def content_feeder(self):
+                return _RefusedFeeder()
+
+        with (
+            patch.object(downloader, "get_account_token", return_value=_RefusedSession()),
+            patch.object(downloader, "format_item_path", return_value="Pendulum - Showdown"),
+            patch.object(downloader, "progress_hook", wraps=downloader.progress_hook) as hook,
+        ):
+            self._run_until_settled([item])
+
+        self.assertEqual(item.item_status, ItemStatus.UNAVAILABLE)
+        self.assertEqual(item.error, "Spotify refused the audio key.")
+        hook.assert_any_call(item, 0, ItemStatus.UNAVAILABLE)
+
+        retry_worker = downloader.RetryWorker()
+
+        def stop(_seconds):
+            retry_worker.is_running = False
+
+        with patch.object(downloader.time, "sleep", side_effect=stop):
+            retry_worker.run()
+
+        self.assertEqual(pending.get_items(), [])
+        self.assertEqual(download_queue[1].item_status, ItemStatus.UNAVAILABLE)
+        self.assertEqual(download_queue[1].retry_count, 0)
 
 
 if __name__ == "__main__":

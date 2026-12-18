@@ -29,7 +29,11 @@ from .api.tidal import tidal_get_mpd_data
 from .basemodels import QueueItem
 from .constants import ItemStatus
 from .otsconfig import config
-from .resources.exceptions import DownloadCancelled, TrackUnavailableError
+from .resources.exceptions import (
+    DownloadCancelled,
+    SpotifyAudioKeyRefusedError,
+    TrackUnavailableError,
+)
 from .runtimedata import get_logger, progress_hook, wait_for_download_resume, yt_dlp_progress_hook
 from .utils import requeue_item, run_ffmpeg
 from .youtube_auth import is_youtube_url, youtube_ydl_options
@@ -105,7 +109,7 @@ def download_spotify(item: QueueItem, item_id, item_type, token, temp_path):
             # librespot raises this only after Spotify answers the key request
             # with an error code; a silent socket raises queue.Empty instead.
             # The session is alive, so a reinit cannot help.
-            raise RuntimeError(f"Spotify refused the audio key: {exc}") from exc
+            raise SpotifyAudioKeyRefusedError(f"Spotify refused the audio key: {exc}") from exc
         reinit_spotify_session(token)
         raise RuntimeError(f"Spotify session connection lost: {exc}") from exc
     except (queue.Empty, OSError) as exc:

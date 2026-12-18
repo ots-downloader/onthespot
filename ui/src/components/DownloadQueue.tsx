@@ -79,6 +79,7 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
   const filteredItems = queue.filter((item) => {
     if (filter === "All") return true;
     if (filter === "Downloaded" && item.item_status === "Already Exists") return true;
+    if (filter === "Failed" && item.item_status === "Unavailable") return true;
     return item.item_status === filter;
   });
 
@@ -160,7 +161,8 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
       case "Already Exists":
         return <Badge variant="success" label={compact ? "Ready" : status} />;
       case "Failed":
-        return <Badge variant="error" label="Failed" />;
+      case "Unavailable":
+        return <Badge variant="error" label={status} />;
       case "Paused":
         return <Badge variant="warning" label="Paused" />;
       case "Waiting":
@@ -364,7 +366,8 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
                 const isDownloading = item.item_status === "Downloading";
                 const isDownloaded =
                   item.item_status === "Downloaded" || item.item_status === "Already Exists";
-                const isFailed = item.item_status === "Failed";
+                const isFailed =
+                  item.item_status === "Failed" || item.item_status === "Unavailable";
 
                 const absoluteIndex = queue.findIndex((qItem) => qItem.local_id === item.local_id);
                 const queueNum = absoluteIndex + 1;
@@ -741,7 +744,9 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
                     const isDownloaded =
                       selectedItem.item_status === "Downloaded" ||
                       selectedItem.item_status === "Already Exists";
-                    const isFailed = selectedItem.item_status === "Failed";
+                    const isFailed =
+                  selectedItem.item_status === "Failed" ||
+                  selectedItem.item_status === "Unavailable";
                     const absoluteIndex = queue.findIndex(
                       (q) => q.local_id === selectedItem.local_id
                     );
