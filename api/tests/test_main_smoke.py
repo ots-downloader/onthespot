@@ -5,6 +5,7 @@ from _support import TEST_ROOT  # noqa: F401
 
 from fastapi.testclient import TestClient  # noqa: E402
 from onthespot import updater  # noqa: E402
+from onthespot.basemodels import DownloadProfile, ItemStatus, QueueItem  # noqa: E402
 from onthespot.main import app, search_service_catalogs  # noqa: E402
 from onthespot.otsconfig import config
 from onthespot.playlist_automation import (  # noqa: E402
@@ -121,6 +122,38 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertNotIn("clear me", contents)
         self.assertTrue(contents.startswith("["), contents[:80])
         self.assertIn("written after clear", contents)
+
+    def _staged_item(self, local_id):
+        return QueueItem(
+            local_id=local_id,
+            item_service="deezer",
+            item_type="track",
+            item_id=f"track-{local_id}",
+            item_url=f"https://www.deezer.com/track/{local_id}",
+            parent_category="album",
+            item_status=ItemStatus.WAITING,
+            download_profile=DownloadProfile(id="p1", name="test", format="mp3", bitrate=128),
+        )
+
+    def test_remove_pending_takes_several_staged_items_in_one_request(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(i) for i in (4, 5, 6, 7)])
+
+        response = self.client.post("/queue/pending/remove", json={"local_ids": [4, 6, 99]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"removed": 2})
+        self.assertEqual([item.local_id for item in pending.get_items()], [5, 7])
+
+    def test_remove_pending_with_no_matching_ids_removes_nothing(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(4)])
+
+        response = self.client.post("/queue/pending/remove", json={"local_ids": [99]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"removed": 0})
+        self.assertEqual(len(pending.get_items()), 1)
 
     def test_cross_service_search_returns_results_without_enqueueing(self):
         provider_result = {

@@ -55,7 +55,7 @@ from .api.spotify_device_auth import (
 from .api.tidal import tidal_add_account_pt1, tidal_add_account_pt2
 from .api.youtube_music import youtube_music_add_account
 from .basemodels import *
-from .basemodels import IdentifyApplyRequest, IdentifySearchRequest
+from .basemodels import IdentifyApplyRequest, IdentifySearchRequest, PendingRemove
 from .constants import _SEARCH_FILTER_TYPES, _SEARCH_SERVICE_FILTER_KEYS, ItemStatus
 from .downloader import DownloadWorker, RetryWorker
 from .export_locations import (
@@ -763,6 +763,21 @@ async def pending_action(lid: str, action: str):
                     return True
                 case _:
                     return False
+
+
+@app.post("/queue/pending/remove")
+async def remove_pending_items(request: PendingRemove):
+    """
+    Endpoint to remove several staged items in one request.
+
+    :param request: Local IDs of the staged items to remove.
+    :return: How many of those items were still staged and got removed.
+    """
+    local_ids = set(request.local_ids)
+    removed = pending.remove_matching(
+        lambda item: isinstance(item, QueueItem) and item.local_id in local_ids
+    )
+    return {"removed": removed}
 
 
 @app.post("/queue/pending/clear")
