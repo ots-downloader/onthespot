@@ -107,6 +107,42 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get("/queue/pending").json()["count"], 0)
 
+    def _write_log(self, text):
+        log_path = config.get("_log_file")
+        self.addCleanup(lambda: open(log_path, "w", encoding="utf-8").close())
+        with open(log_path, "w", encoding="utf-8") as log_file:
+            log_file.write(text)
+
+    def test_logs_keep_a_multi_line_record_as_one_entry(self):
+        self._write_log(
+            "[2026-12-14 10:00:00,000 :: test :: test.py -> 1:test() :: INFO] -> first\n"
+            "[2026-12-14 10:00:01,000 :: test :: test.py -> 2:test() :: DEBUG] -> boom\n"
+            "Traceback (most recent call last):\n"
+            '  File "test.py", line 2, in test\n'
+            "ValueError: boom\n"
+            "[2026-12-14 10:00:02,000 :: test :: test.py -> 3:test() :: INFO] -> last\n"
+        )
+
+        entries = self.client.get("/logs").json()
+
+        self.assertEqual([entry["level"] for entry in entries], ["INFO", "DEBUG", "INFO"])
+        self.assertEqual(entries[1]["timestamp"], "2026-12-14 10:00:01")
+        self.assertIn("boom", entries[1]["message"])
+        self.assertIn("Traceback (most recent call last):", entries[1]["message"])
+        self.assertIn("ValueError: boom", entries[1]["message"])
+
+    def test_logs_limit_counts_entries_not_lines(self):
+        record = (
+            "[2026-12-14 10:00:00,000 :: test :: test.py -> 1:test() :: WARNING] -> failed\n"
+            + "Traceback line\n" * 5
+        )
+        self._write_log(record * 120)
+
+        entries = self.client.get("/logs").json()
+
+        self.assertEqual(len(entries), 100)
+        self.assertTrue(all(entry["level"] == "WARNING" for entry in entries))
+
     def test_clear_logs_empties_the_log_file(self):
         log_path = config.get("_log_file")
         with open(log_path, "a", encoding="utf-8") as log_file:

@@ -1502,11 +1502,15 @@ async def get_logs():
     data = []
     with open(log_path, "r") as f:
         lines = f.readlines()
-    for line in lines[-100:]:
+    for line in lines:
         main = re.findall(r"(\[*.+\])( -> *.+)", line)
         try:
             message = main[0][1]
         except Exception:
+            if data:
+                # A traceback or a message with a newline continues the entry above.
+                data[-1]["message"] += "\n" + line.rstrip("\n")
+                continue
             data.append(
                 {
                     "id": uuid.uuid4(),
@@ -1536,7 +1540,7 @@ async def get_logs():
                 "message": formatted_message,
             }
         )
-    return data
+    return data[-100:]
 
 
 @app.get("/logs/download")
