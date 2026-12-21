@@ -205,11 +205,18 @@ export default function App() {
           q,
           pQueue,
         ] = await Promise.all([
-          fetchDownloadQueue().catch(() => []),
-          fetchPendingQueue().catch(() => []),
+          fetchDownloadQueue().catch((err) => {
+            console.error("Could not refresh download queue", err);
+            return null;
+          }),
+          fetchPendingQueue().catch((err) => {
+            console.error("Could not refresh staged list", err);
+            return null;
+          }),
         ]);
-        setQueue(q);
-        setPendingQueue(pQueue);
+        // A failed fetch keeps the list that is on screen
+        if (q) setQueue(q);
+        if (pQueue) setPendingQueue(pQueue);
       } catch (err) {
         console.error("Initialization error", err);
       }
@@ -269,13 +276,47 @@ export default function App() {
   };
 
   const handleRemovePendingItems = async (itemIds: string[]) => {
-    await removePendingItems(itemIds);
-    const pending = await fetchPendingQueue();
-    setPendingQueue(pending);
+    let removed = false;
+    try {
+      removed = await removePendingItems(itemIds);
+    } catch (err) {
+      console.error("Could not remove staged tracks", err);
+    }
+    if (!removed) {
+      addNotification({
+        title: "Could not remove tracks",
+        message: "Some tracks could not be removed from the staged list.",
+        status: "error",
+      });
+    }
+    // Refetch after a failure too, so the list matches the server
+    try {
+      const pending = await fetchPendingQueue();
+      setPendingQueue(pending);
+    } catch (err) {
+      console.error("Could not refresh staged list", err);
+      if (removed) {
+        addNotification({
+          title: "Could not refresh staged list",
+          message: "The tracks were removed, but the list could not be reloaded.",
+          status: "error",
+        });
+      }
+    }
   };
 
   const handleClearAllPending = async () => {
-    await clearAllPending();
+    try {
+      await clearAllPending();
+    } catch (err) {
+      console.error("Could not clear staged list", err);
+      addNotification({
+        title: "Could not clear staged list",
+        message: "The staged list was not cleared. Try again.",
+        status: "error",
+      });
+      return;
+    }
     setPendingQueue([]);
   };
 
@@ -462,7 +503,17 @@ export default function App() {
 
   // Logs actions
   const handleClearLogs = async () => {
-    await clearLogs();
+    try {
+      await clearLogs();
+    } catch (err) {
+      console.error("Could not clear logs", err);
+      addNotification({
+        title: "Could not clear logs",
+        message: "The server logs were not cleared. Try again.",
+        status: "error",
+      });
+      return;
+    }
     setLogs([]);
   };
 
