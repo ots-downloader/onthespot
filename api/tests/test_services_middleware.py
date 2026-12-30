@@ -157,5 +157,37 @@ class BgutilBaseUrlTests(unittest.TestCase):
             self.assertEqual(services_middleware._bgutil_base_url(), "http://bgutil-provider:4416")
 
 
+class YoutubeMusicOptionsTests(unittest.TestCase):
+    def _options(self):
+        item = types.SimpleNamespace(item_status=None)
+        with (
+            patch("onthespot.services_middleware.YoutubeDL") as ytdl,
+            patch("onthespot.services_middleware.youtube_ydl_options", return_value={}),
+        ):
+            services_middleware.download_via_ytdlp_audio(
+                item,
+                {"item_url": "https://music.youtube.com/watch?v=dQw4w9WgXcQ"},
+                "youtube_music",
+                "dQw4w9WgXcQ",
+                None,
+                str(TEST_ROOT / "ytm-track"),
+                "track",
+            )
+        return ytdl.call_args.args[0]
+
+    def test_player_client_is_left_to_yt_dlp(self):
+        # A fixed client list went stale: YouTube stopped serving audio
+        # to the clients it named, and every download failed (#477).
+        extractor_args = self._options()["extractor_args"]
+        self.assertNotIn("player_client", extractor_args.get("youtube", {}))
+
+    def test_po_token_server_is_still_passed(self):
+        extractor_args = self._options()["extractor_args"]
+        self.assertEqual(
+            extractor_args["youtubepot-bgutilhttp"]["base_url"],
+            [services_middleware._bgutil_base_url()],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
