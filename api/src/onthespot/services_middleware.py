@@ -331,11 +331,9 @@ def download_via_ytdlp_audio(item: QueueItem, item_metadata, service, item_id, t
         default_format = ".m4a"
         bitrate = "128k"
         ydl_opts["format"] = "bestaudio"
-        # needed for download
+        # No player_client here: yt-dlp picks the clients that work with
+        # its own version, and a fixed list goes stale when YouTube changes.
         ydl_opts["extractor_args"] = {
-            "youtube": {
-                "player_client": ["mweb", "tv"],
-            },
             "youtubepot-bgutilhttp": {
                 "base_url": [_bgutil_base_url()],
             },
