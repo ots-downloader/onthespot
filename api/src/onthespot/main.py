@@ -746,23 +746,29 @@ async def remove_queue_items(status: str = "Completed"):
 
 
 @app.post("/queue/pending/action")
-async def pending_action(lid: str, action: str):
+async def pending_action(lid: int, action: str):
     """
     Endpoint to perform actions on a specific item in the pending queue.
 
     :param lid: Local ID of the item.
     :param action: Action to perform (e.g., retry, cancel, delete).
     :return: Boolean indicating success or failure of the action.
+    :raises HTTPException: 404 when no staged item has that ID, including when
+        the download worker took the item before it could be removed.
     """
 
     for item in pending.get_items():
-        if isinstance(item, QueueItem) and item.local_id == int(lid):
+        if isinstance(item, QueueItem) and item.local_id == lid:
             match action:
                 case "cancel":
-                    pending.remove(item)
+                    try:
+                        pending.remove(item)
+                    except ValueError:
+                        break
                     return True
                 case _:
                     return False
+    raise HTTPException(status_code=404, detail="No staged item with that id")
 
 
 @app.post("/queue/pending/clear")

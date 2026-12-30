@@ -5,6 +5,7 @@ from _support import TEST_ROOT  # noqa: F401
 
 from fastapi.testclient import TestClient  # noqa: E402
 from onthespot import updater  # noqa: E402
+from onthespot.basemodels import DownloadProfile, ItemStatus, QueueItem  # noqa: E402
 from onthespot.main import app, search_service_catalogs  # noqa: E402
 from onthespot.otsconfig import config
 from onthespot.playlist_automation import (  # noqa: E402
@@ -106,6 +107,56 @@ class ApiSmokeTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get("/queue/pending").json()["count"], 0)
+
+    def _staged_item(self, local_id):
+        return QueueItem(
+            local_id=local_id,
+            item_service="deezer",
+            item_type="track",
+            item_id=f"track-{local_id}",
+            item_url=f"https://www.deezer.com/track/{local_id}",
+            parent_category="album",
+            item_status=ItemStatus.WAITING,
+            download_profile=DownloadProfile(id="p1", name="test", format="mp3", bitrate=128),
+        )
+
+    def test_cancel_removes_a_staged_item(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(4), self._staged_item(5)])
+
+        response = self.client.post("/queue/pending/action", params={"lid": "4", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item.local_id for item in pending.get_items()], [5])
+
+    def test_cancel_of_an_unknown_staged_id_is_not_found(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(4)])
+
+        response = self.client.post("/queue/pending/action", params={"lid": "99999", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(len(pending.get_items()), 1)
+
+    def test_cancel_with_a_non_numeric_id_is_a_validation_error(self):
+        response = self.client.post("/queue/pending/action", params={"lid": "abc", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 422)
+
+    def test_cancel_of_an_item_the_worker_already_took_is_not_found(self):
+        # The download worker can pop the item between the scan and the remove.
+        self.addCleanup(pending.replace_items, [])
+        item = self._staged_item(4)
+        pending.replace_items([item])
+
+        def worker_takes_it(target):
+            pending.replace_items([])
+            raise ValueError("deque.remove(x): x not in deque")
+
+        with patch.object(pending, "remove", side_effect=worker_takes_it):
+            response = self.client.post("/queue/pending/action", params={"lid": "4", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 404)
 
     def test_clear_logs_empties_the_log_file(self):
         log_path = config.get("_log_file")
