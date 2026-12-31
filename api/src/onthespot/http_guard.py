@@ -1,16 +1,22 @@
-"""Opt-in Host and Origin checks against DNS rebinding and cross-site requests.
+"""Host and Origin checks against DNS rebinding and cross-site requests, and a token gate.
 
-Both checks switch on only when ONTHESPOT_ALLOWED_HOSTS holds a comma-separated
-list of host names (no ports), e.g. ``127.0.0.1,localhost``.  With the variable
-unset or empty nothing is installed, so reverse-proxy setups that rewrite Host
-keep working unchanged.  A request with an Origin, whatever its method, passes only if
-that Origin is in the CORS list or names
-an allowed host on the same host:port as the request's own Host header.
-With the same switch, a request whose Sec-Fetch-Site says another site started
-it is refused too, since a plain cross-site GET (an image tag, a link) carries
-no Origin.  Only a top-level page load of the
-UI ("/", "/index.html") or "/auth" may come from another site, so a link to the
-app still opens it.  No Sec-Fetch-Site header (curl, old browsers) passes.
+The Host and Origin checks are always on.  A Host header passes if it holds an
+IP address, ``localhost``, a name with no dot (``nas``, a Docker service name)
+or a name under a suffix kept for private networks (see _HOME_SUFFIXES).  A DNS
+rebinding page must send a public DNS name that its owner controls as the Host,
+and none of those forms can be one.  ONTHESPOT_ALLOWED_HOSTS adds more names, as
+a comma-separated list without ports; ``*.example.com`` covers every name that
+ends in ``.example.com``, and ``*`` turns the Host check off.
+
+A request with an Origin header, whatever its method, passes only if the Origin
+has the same host and port as the request's own Host header or is in the CORS
+list (ONTHESPOT_CORS_ORIGINS).  A request without one is refused if its
+Sec-Fetch-Site says another site started it, since a plain cross-site GET (an
+image tag, a link) carries no Origin.  Only a top-level page load of the UI
+("/", "/index.html") or "/auth" may come from another site, so a link to the app
+still opens it.  A request with neither header passes: curl, scripts, and a
+cross-site GET to a plain-http LAN address, where browsers leave out
+Sec-Fetch-Site.  So a GET route must not change state.
 
 The token gate switches on only when ONTHESPOT_API_TOKEN is set and non-empty.
 The desktop launcher sets it to a fresh random URL-safe token on each start.
@@ -22,21 +28,30 @@ The gate is aimed at other sites and at local users who cannot do that.
 """
 
 import os
+import re
 import secrets
 from collections.abc import Iterable
+from ipaddress import ip_address
 from urllib.parse import parse_qs, urlsplit
 
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import cookie_parser
 from starlette.responses import PlainTextResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .runtimedata import get_logger
+
+logger = get_logger("http_guard")
+
 ALLOWED_HOSTS_ENV = "ONTHESPOT_ALLOWED_HOSTS"
+CORS_ORIGINS_ENV = "ONTHESPOT_CORS_ORIGINS"
 API_TOKEN_ENV = "ONTHESPOT_API_TOKEN"
 TOKEN_COOKIE = "onthespot_token"  # prefix; the full name ends in _<port>
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
 _TOKEN_REFUSED = "Not signed in. Open OnTheSpot from the OnTheSpot launcher."
 _OTHER_SITE = frozenset({b"cross-site", b"same-site"})
+_HOME_SUFFIXES = (".local", ".localhost", ".home.arpa", ".internal", ".lan")
+_HOST = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]{1,254})(?::(\d{0,5}))?")
+_MAX_LOGGED_HOSTS = 100
 _PAGES = frozenset({"/", "/index.html", "/auth"})  # see main.py's web-ui mount
 
 
@@ -60,78 +75,162 @@ def token_cookie_name(scope: Scope) -> str:
     return f"{TOKEN_COOKIE}_{port or _DEFAULT_PORTS.get(scope.get('scheme'), 0)}"
 
 
+def _split_host(value: str) -> tuple[str, int | None] | None:
+    """Split ``host[:port]`` into a lower-case name and a port, None if malformed.
+
+    One trailing dot is dropped and an IPv6 address keeps its brackets.
+    """
+    match = _HOST.fullmatch(value)
+    if match is None:
+        return None
+    name = match[1].lower().removesuffix(".")
+    if name.startswith("["):
+        try:
+            name = f"[{ip_address(name[1:-1])}]"
+        except ValueError:
+            return None
+    return (name, int(match[2]) if match[2] else None) if name else None
+
+
+def _request_host(scope: Scope) -> tuple[str, int | None] | None:
+    """Return the request's own Host header, split."""
+    host = next((v for k, v in scope["headers"] if k == b"host"), b"")
+    return _split_host(host.decode("latin-1"))
+
+
+def _split_origin(origin: str) -> tuple[str, str, int | None] | None:
+    """Split an http(s) Origin into scheme, name and explicit port, else None."""
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return None
+    host = _split_host(parts.netloc)
+    if parts.scheme not in ("http", "https") or host is None:
+        return None
+    return (parts.scheme, *host)
+
+
+def _is_private_name(name: str) -> bool:
+    """True for a host that cannot be a public DNS name (see the module docstring)."""
+    if "." not in name or name.startswith("[") or name.endswith(_HOME_SUFFIXES):
+        return True
+    try:
+        ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+class HostCheckMiddleware:
+    """Refuse requests whose Host is neither a private name nor an allowed one.
+
+    Pure ASGI for the same reason as OriginCheckMiddleware.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: Iterable[str]) -> None:
+        self.app = app
+        self.allowed_hosts = tuple(host.removesuffix(".") for host in allowed_hosts)
+        self.logged: set[str] = set()
+
+    def _allowed(self, name: str) -> bool:
+        return _is_private_name(name) or any(
+            name == pattern or (pattern.startswith("*.") and name.endswith(pattern[1:]))
+            for pattern in self.allowed_hosts
+        )
+
+    def _log_once(self, name: str, message: str) -> None:
+        """Log each refused name once, for the first _MAX_LOGGED_HOSTS names."""
+        if name not in self.logged and len(self.logged) < _MAX_LOGGED_HOSTS:
+            self.logged.add(name)
+            logger.warning(message)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            host = _request_host(scope)
+            if host is None or not self._allowed(host[0]):
+                if host is None:
+                    message = "The request has no valid Host header."
+                else:
+                    message = (
+                        f'OnTheSpot does not accept the address "{host[0]}". '
+                        f"Add it to {ALLOWED_HOSTS_ENV}."
+                    )
+                    self._log_once(host[0], message)
+                await PlainTextResponse(message, status_code=400)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 class OriginCheckMiddleware:
-    """Refuse requests and WebSocket handshakes from foreign origins.
+    """Refuse requests and WebSocket handshakes that another site started.
 
     Pure ASGI rather than BaseHTTPMiddleware: it only inspects the scope and
     either answers 403 or passes the untouched receive/send through, so
     streaming responses such as SSE are never buffered or wrapped.
     """
 
-    def __init__(
-        self, app: ASGIApp, allowed_hosts: Iterable[str], allowed_origins: Iterable[str]
-    ) -> None:
+    def __init__(self, app: ASGIApp, allowed_origins: Iterable[str]) -> None:
         self.app = app
-        self.allowed_hosts = frozenset(allowed_hosts)
         self.allowed_origins = frozenset(allowed_origins)
 
     def _origin_allowed(self, origin: str, scope: Scope) -> bool:
-        """Pass CORS-listed origins, else only the request's own allowed host:port."""
+        """Pass CORS-listed origins, else only the request's own host and port.
+
+        The request's scheme is not used: behind a TLS proxy it is http while the
+        Origin is https.  So a Host without a port matches port 80 or 443.
+        """
         if origin in self.allowed_origins:
             return True
-        host = next((v for k, v in scope["headers"] if k == b"host"), b"")
-        try:
-            # hostname is lower-cased, with IPv6 brackets dropped; .port may raise.
-            own, sent = urlsplit("//" + host.decode("latin-1")), urlsplit(origin)
-            return (
-                sent.hostname in self.allowed_hosts
-                and sent.hostname == own.hostname
-                and (sent.port or _DEFAULT_PORTS.get(sent.scheme))
-                == (own.port or _DEFAULT_PORTS.get(scope.get("scheme")))
-            )
-        except ValueError:
+        sent, own = _split_origin(origin), _request_host(scope)
+        if sent is None or own is None or sent[1] != own[0]:
             return False
+        port = sent[2] or _DEFAULT_PORTS[sent[0]]
+        return port == own[1] if own[1] else port in (80, 443)
 
-    def _other_site_refused(self, scope: Scope) -> bool:
-        """Refuse an http request another site started, unless it opens a UI page.
+    @staticmethod
+    def _origin_refusal(origin: str) -> str:
+        """Name the fix, with the Origin reduced to scheme://host[:port]."""
+        message = "OnTheSpot does not accept requests from this web address."
+        sent = _split_origin(origin)
+        if sent is None:
+            return message
+        scheme, name, port = sent
+        address = f"{scheme}://{name}" + (f":{port}" if port else "")
+        return (
+            f"{message} Set {CORS_ORIGINS_ENV}={address} "
+            "if OnTheSpot runs behind a reverse proxy."
+        )
 
-        A cross-origin fetch from a CORS-listed origin sends Origin and passes.
-        """
+    @staticmethod
+    def _other_site_refused(scope: Scope) -> bool:
+        """Refuse an http request another site started, unless it opens a UI page."""
         headers = dict(scope["headers"])
         if headers.get(b"sec-fetch-site") not in _OTHER_SITE:
             return False
-        if (
+        return not (
             scope["method"] == "GET"
             and scope["path"] in _PAGES
             and headers.get(b"sec-fetch-mode") == b"navigate"
             and headers.get(b"sec-fetch-dest") == b"document"
-        ):
-            return False
-        origin = headers.get(b"origin")
-        return origin is None or not self._origin_allowed(
-            origin.decode("latin-1"), scope
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind == "http" and self._other_site_refused(scope):
-            await PlainTextResponse("Cross-site request refused", status_code=403)(
-                scope, receive, send
-            )
-            return
+        refusal = None
         if kind in ("http", "websocket"):
-            origin = next((v for k, v in scope["headers"] if k == b"origin"), None)
-            if origin is not None and not self._origin_allowed(
-                origin.decode("latin-1"), scope
-            ):
-                if kind == "websocket":
-                    await send({"type": "websocket.close", "code": 1008})
-                else:
-                    await PlainTextResponse("Origin not allowed", status_code=403)(
-                        scope, receive, send
-                    )
-                return
-        await self.app(scope, receive, send)
+            raw = next((v for k, v in scope["headers"] if k == b"origin"), None)
+            if raw is not None:
+                origin = raw.decode("latin-1")
+                if not self._origin_allowed(origin, scope):
+                    refusal = self._origin_refusal(origin)
+            elif kind == "http" and self._other_site_refused(scope):
+                refusal = "Cross-site request refused"
+        if refusal is None:
+            await self.app(scope, receive, send)
+        elif kind == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+        else:
+            await PlainTextResponse(refusal, status_code=403)(scope, receive, send)
 
 
 class TokenGateMiddleware:
@@ -186,7 +285,7 @@ class TokenGateMiddleware:
 
 
 def install_http_guards(app, cors_origins: Iterable[str]) -> None:
-    """Add the opt-in Host allowlist, Origin check and token gate.
+    """Add the Host check, the Origin check and the opt-in token gate.
 
     Call after every other ``add_middleware``: Starlette runs the last-added
     middleware first, so the Host check sees each request before anything else,
@@ -195,11 +294,8 @@ def install_http_guards(app, cors_origins: Iterable[str]) -> None:
     token = os.environ.get(API_TOKEN_ENV, "")
     if token:
         app.add_middleware(TokenGateMiddleware, token=token)
+    app.add_middleware(OriginCheckMiddleware, allowed_origins=cors_origins)
     raw = os.environ.get(ALLOWED_HOSTS_ENV, "")
-    hosts = [host.strip().lower() for host in raw.split(",") if host.strip()]
-    if not hosts:
-        return
-    app.add_middleware(
-        OriginCheckMiddleware, allowed_hosts=hosts, allowed_origins=cors_origins
-    )
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+    hosts = [host.strip().lower() for host in raw.split(",")]
+    if "*" not in hosts:
+        app.add_middleware(HostCheckMiddleware, allowed_hosts=hosts)

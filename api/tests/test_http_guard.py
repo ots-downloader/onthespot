@@ -10,6 +10,7 @@ from starlette.testclient import TestClient, WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
 from onthespot.http_guard import (
+    _MAX_LOGGED_HOSTS,
     ALLOWED_HOSTS_ENV,
     API_TOKEN_ENV,
     TOKEN_COOKIE,
@@ -75,57 +76,186 @@ def build_app(allowed_hosts, token=None):
     return app
 
 
-class GuardsOffTests(unittest.TestCase):
-    def check_open(self, allowed_hosts):
-        client = TestClient(build_app(allowed_hosts), base_url="http://evil.example")
-        self.assertEqual(client.get("/read").status_code, 200)
+class DefaultHostTests(unittest.TestCase):
+    """What passes and what is refused when no variable is set."""
+
+    HOSTS = (
+        "127.0.0.1:6767",
+        "192.168.1.50:6767",
+        "[::1]:6767",
+        "[fd00::12]",
+        "localhost:6767",
+        "nas:6767",
+        "onthespot_app:6767",
+        "raspberrypi.local:6767",
+        "ots.localhost:6767",
+        "ots.home.arpa",
+        "ots.internal",
+        "music.lan",
+    )
+
+    def setUp(self):
+        self.client = TestClient(build_app(None), base_url="http://127.0.0.1:6767")
+
+    def status(self, method, host, origin=None):
+        headers = {"Host": host}
+        if origin is not None:
+            headers["Origin"] = origin
+        path = "/write" if method == "POST" else "/read"
+        return self.client.request(method, path, headers=headers).status_code
+
+    def test_private_hosts_pass_with_same_origin_writes(self):
+        for host in self.HOSTS:
+            with self.subTest(host=host):
+                self.assertEqual(self.status("GET", host), 200)
+                self.assertEqual(self.status("POST", host), 200)
+                self.assertEqual(self.status("POST", host, f"http://{host}"), 200)
+
+    def test_case_and_one_trailing_dot_are_ignored(self):
+        for host in ("LocalHost:6767", "NAS.Local.:6767", "localhost.", "10.0.0.2."):
+            self.assertEqual(self.status("GET", host), 200, host)
+            self.assertEqual(self.status("POST", host, f"http://{host}"), 200, host)
+
+    def test_https_proxy_that_keeps_the_host_passes(self):
+        self.assertEqual(self.status("POST", "music.lan", "https://music.lan"), 200)
         self.assertEqual(
-            client.post(
-                "/write", headers={"Origin": "https://evil.example"}
-            ).status_code,
-            200,
+            self.status("POST", "music.lan:8443", "https://music.lan:8443"), 200
         )
-        with client.websocket_connect(
-            "/ws", headers={"Origin": "https://evil.example"}
-        ) as ws:
-            self.assertEqual(ws.receive_text(), "hi")
 
-    def test_unset_lets_any_host_and_origin_through(self):
-        self.check_open(None)
+    def test_public_names_are_refused(self):
+        for host in (
+            "evil.example",
+            "127.0.0.1.evil.example",
+            "192.168.1.50.nip.io",
+            "local.evil.example",
+            "evillan.example",
+            "nas.local.evil.example:6767",
+            "localhost..",
+        ):
+            self.assertEqual(self.status("GET", host), 400, host)
+            self.assertEqual(self.status("POST", host), 400, host)
 
-    def test_blank_value_lets_any_host_and_origin_through(self):
-        self.check_open(" , ")
+    def test_malformed_hosts_are_refused(self):
+        for host in (
+            "",
+            ".",
+            ":6767",
+            "[::1",
+            "[1.2]",
+            "a b",
+            "nas/x",
+            "nas@evil.example",
+            "nas:x",
+        ):
+            self.assertEqual(self.status("GET", host), 400, host)
+
+    def test_foreign_origins_are_refused(self):
+        for origin in (
+            "http://evil.example",
+            "http://192.168.1.50:8080",
+            "http://192.168.1.50",
+            "https://192.168.1.50",
+            "chrome-extension://192.168.1.50:6767",
+            "null",
+            "",
+        ):
+            for method in ("GET", "POST"):
+                self.assertEqual(
+                    self.status(method, "192.168.1.50:6767", origin), 403, origin
+                )
+
+    def test_host_without_a_port_matches_only_the_default_ports(self):
+        self.assertEqual(self.status("POST", "nas", "http://nas"), 200)
+        self.assertEqual(self.status("POST", "nas", "https://nas"), 200)
+        self.assertEqual(self.status("POST", "nas", "http://nas:8080"), 403)
+
+
+class RefusalMessageTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(build_app(None), base_url="http://127.0.0.1:6767")
+
+    def get(self, **headers):
+        return self.client.get("/read", headers=headers).text
+
+    def test_refused_host_names_the_fix(self):
+        with self.assertLogs("http_guard", level="WARNING"):
+            text = self.get(Host="music.example.com:6767")
+        self.assertEqual(
+            text,
+            'OnTheSpot does not accept the address "music.example.com". '
+            "Add it to ONTHESPOT_ALLOWED_HOSTS.",
+        )
+
+    def test_refused_origin_names_the_fix(self):
+        for origin in ("https://music.example.com", "https://music.example.com:8443"):
+            text = self.get(Origin=origin)
+            self.assertIn(f"Set ONTHESPOT_CORS_ORIGINS={origin} if", text)
+
+    def test_unusable_origin_is_not_echoed(self):
+        for origin in ("null", "https://a.example<script>", "ftp://a.example"):
+            text = self.get(Origin=origin)
+            self.assertNotIn("ONTHESPOT_CORS_ORIGINS", text)
+            self.assertNotIn(origin, text)
+        self.assertNotIn("secret", self.get(Origin="https://a.example/secret?q"))
+
+    def test_each_refused_host_is_logged_once_up_to_a_cap(self):
+        with self.assertLogs("http_guard", level="WARNING") as logs:
+            self.get(Host="a.example")
+            self.get(Host="A.example:81")
+            self.get(Host="b.example")
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("ONTHESPOT_ALLOWED_HOSTS", logs.records[0].getMessage())
+        with self.assertLogs("http_guard", level="WARNING") as logs:
+            for number in range(_MAX_LOGGED_HOSTS + 20):
+                self.get(Host=f"n{number}.example")
+        self.assertEqual(len(logs.records), _MAX_LOGGED_HOSTS - 2)
+
+
+class AllowedHostsTests(unittest.TestCase):
+    """ONTHESPOT_ALLOWED_HOSTS adds to the built-in names."""
+
+    def post(self, allowed_hosts, host, origin=None):
+        client = TestClient(build_app(allowed_hosts), base_url="http://127.0.0.1")
+        headers = {"Host": host}
+        if origin is not None:
+            headers["Origin"] = origin
+        return client.post("/write", headers=headers).status_code
+
+    def test_listed_name_passes_and_built_in_names_still_do(self):
+        listed = " Music.Example.com , "
+        host = "music.example.com"
+        self.assertEqual(self.post(listed, host, f"https://{host}"), 200)
+        self.assertEqual(self.post(listed, "127.0.0.1:6767"), 200)
+        self.assertEqual(self.post(listed, f"a.{host}"), 400)
+
+    def test_wildcard_covers_subdomains_and_their_own_origin(self):
+        listed = "*.example.com"
+        for host in ("ots.example.com:6767", "a.b.example.com:6767"):
+            self.assertEqual(self.post(listed, host, f"http://{host}"), 200, host)
+        self.assertEqual(
+            self.post(listed, "ots.example.com", "http://other.example.com"), 403
+        )
+        self.assertEqual(self.post(listed, "example.com"), 400)
+        self.assertEqual(self.post(listed, "badexample.com"), 400)
+
+    def test_star_turns_off_only_the_host_check(self):
+        self.assertEqual(self.post("*", "any.example"), 200)
+        self.assertEqual(self.post("*", "any.example", "http://any.example"), 200)
+        self.assertEqual(self.post("*", "any.example", "http://evil.example"), 403)
+
+    def test_blank_or_malformed_value_keeps_the_built_in_check(self):
+        for listed in (" , ", "*.", "."):
+            self.assertEqual(self.post(listed, "evil.example"), 400, listed)
 
 
 class GuardsOnTests(unittest.TestCase):
     def setUp(self):
-        self.app = build_app(" 127.0.0.1 , localhost ,")
+        self.app = build_app(None)
         self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
 
     def post(self, origin=None):
         headers = {} if origin is None else {"Origin": origin}
         return self.client.post("/write", headers=headers).status_code
-
-    def test_allowed_host_passes(self):
-        self.assertEqual(self.client.get("/read").status_code, 200)
-        self.assertEqual(
-            self.client.get("/read", headers={"Host": "localhost:9000"}).status_code,
-            200,
-        )
-
-    def test_foreign_host_gets_400(self):
-        self.assertEqual(
-            self.client.get(
-                "/read", headers={"Host": "rebind.evil.example"}
-            ).status_code,
-            400,
-        )
-        self.assertEqual(
-            self.client.post(
-                "/write", headers={"Host": "rebind.evil.example:8765"}
-            ).status_code,
-            400,
-        )
 
     def test_sse_still_streams_with_guards_on(self):
         response = self.client.get("/sse", headers={"Origin": "http://127.0.0.1:8765"})
@@ -153,18 +283,8 @@ class GuardsOnTests(unittest.TestCase):
         response = self.client.options("/write", headers=headers)
         self.assertEqual(response.status_code, 200)
 
-    def test_foreign_origin_post_gets_403(self):
-        self.assertEqual(self.post("https://evil.example"), 403)
-
-    def test_null_origin_post_gets_403(self):
-        self.assertEqual(self.post("null"), 403)
-
     def test_malformed_origin_post_gets_403(self):
         self.assertEqual(self.post("http://[::1"), 403)
-
-    def test_allowed_host_origin_on_other_port_gets_403(self):
-        self.assertEqual(self.post("http://127.0.0.1:5173"), 403)
-        self.assertEqual(self.post("http://127.0.0.1"), 403)
 
     def test_other_allowed_host_on_same_port_gets_403(self):
         self.assertEqual(self.post("http://localhost:8765"), 403)
@@ -195,9 +315,6 @@ class GuardsOnTests(unittest.TestCase):
 
     def test_cors_list_origin_passes(self):
         self.assertEqual(self.post("https://ui.example.org"), 200)
-
-    def test_missing_origin_passes(self):
-        self.assertEqual(self.post(), 200)
 
     WS_URL = "ws://127.0.0.1:8765/ws"
 
@@ -231,12 +348,10 @@ def fetch_meta(site, base=None, **extra):
 
 
 class FetchMetadataTests(unittest.TestCase):
-    """Sec-Fetch-Site rule; on only when ONTHESPOT_ALLOWED_HOSTS is set."""
+    """Sec-Fetch-Site rule for requests without an Origin."""
 
     def setUp(self):
-        self.client = TestClient(
-            build_app("127.0.0.1,localhost"), base_url="http://127.0.0.1:8765"
-        )
+        self.client = TestClient(build_app(None), base_url="http://127.0.0.1:8765")
 
     def status(self, method, path, headers):
         return self.client.request(
@@ -297,15 +412,6 @@ class FetchMetadataTests(unittest.TestCase):
     def test_foreign_origin_from_another_site_refused(self):
         headers = fetch_meta("cross-site", Origin="https://evil.example")
         self.assertEqual(self.status("GET", "/read", headers), 403)
-
-    def test_guard_off_ignores_fetch_metadata(self):
-        for hosts in (None, " , "):
-            client = TestClient(build_app(hosts), base_url="http://127.0.0.1:8765")
-            headers = fetch_meta("cross-site", IMAGE)
-            self.assertEqual(
-                client.get("/updates/check", headers=headers).status_code, 200
-            )
-            self.assertEqual(client.post("/write", headers=headers).status_code, 200)
 
 
 class TokenGateOffTests(unittest.TestCase):
@@ -442,7 +548,7 @@ class TokenCookieNameTests(unittest.TestCase):
 
 
 class TokenGateWithHostGuardTests(TokenGateTests):
-    ALLOWED_HOSTS = "127.0.0.1,localhost"
+    ALLOWED_HOSTS = "ots.example.com"
 
     def test_bad_host_gets_400_before_token_check(self):
         response = self.get("/read", headers={"Host": "rebind.evil.example"})
