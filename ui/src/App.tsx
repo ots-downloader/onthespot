@@ -161,8 +161,8 @@ export default function App() {
         ] = await Promise.all([
           checkServerHealth().catch(() => ({ status: "offline" as const, version: "", target: "" })),
           fetchOTSConfig().catch(() => DEFAULT_CONFIG),
-          fetchDownloadQueue().catch(() => []),
-          fetchPendingQueue().catch(() => []),
+          fetchDownloadQueue().catch(() => null),
+          fetchPendingQueue().catch(() => null),
           fetchAccounts().catch(() => []),
           fetchProfiles().catch(() => DEFAULT_PROFILES),
           fetchLogs().catch(() => []),
@@ -173,8 +173,8 @@ export default function App() {
         setServerStatus(health.status);
         setServerVersion(health.version);
         setConfig(cfg);
-        setQueue(q);
-        setPendingQueue(pQueue);
+        if (q) setQueue(q);
+        if (pQueue) setPendingQueue(pQueue);
         setAccounts(accs);
         setAccountHealth(acctHealth);
         setProfiles(profs);
@@ -275,7 +275,7 @@ export default function App() {
     setQueue(updatedQueue);
   };
 
-  const handleRemovePendingItems = async (itemIds: string[]) => {
+  const handleRemovePendingItems = async (itemIds: string[]): Promise<boolean> => {
     let removed = false;
     try {
       removed = await removePendingItems(itemIds);
@@ -285,7 +285,7 @@ export default function App() {
     if (!removed) {
       addNotification({
         title: "Could not remove tracks",
-        message: "Some tracks could not be removed from the staged list.",
+        message: "The tracks were not removed from the staged list. Try again.",
         status: "error",
       });
     }
@@ -303,6 +303,7 @@ export default function App() {
         });
       }
     }
+    return removed;
   };
 
   const handleClearAllPending = async () => {

@@ -1225,6 +1225,8 @@ def add_to_m3u_file(item, item_metadata):
             # Relative to the M3U file, so the playlist still works when the music folder is mounted elsewhere, as with Docker
             try:
                 entry_path = os.path.relpath(item["file_path"], os.path.dirname(m3u_path))
+                if not entry_path.startswith("."):
+                    entry_path = os.path.join(".", entry_path)
             except ValueError:
                 entry_path = item["file_path"]
             entry_path = entry_path.replace(os.sep, "/")

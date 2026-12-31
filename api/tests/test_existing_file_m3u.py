@@ -15,6 +15,7 @@ from onthespot import downloader
 from onthespot.basemodels import DownloadProfile, ItemStatus, QueueItem
 from onthespot.otsconfig import config
 from onthespot.runtimedata import download_queue, download_queue_lock, pending
+from onthespot.utils import add_to_m3u_file
 
 TRACK_METADATA = {
     "title": "Showdown",
@@ -79,6 +80,19 @@ class ExistingPlaylistTrackTests(unittest.TestCase):
         m3u = (self.root / "M3U" / "Road Trip by alice.m3u8").read_text(encoding="utf-8")
         self.assertIn("\n../Pendulum - Showdown.mp3\n", m3u)
         self.assertNotIn(str(self.existing), m3u)
+
+    def test_m3u_entry_below_the_m3u_folder_does_not_start_with_a_hash(self):
+        self.values["m3u_path_formatter"] = "{playlist_name}"
+        track = self.root / "#1 Dads" / "Golden Repair" / "So Soldier.mp3"
+        track.parent.mkdir(parents=True)
+        track.write_bytes(b"audio")
+        item = self.item.model_dump()
+        item["file_path"] = str(track)
+
+        add_to_m3u_file(item, TRACK_METADATA)
+
+        m3u = next(self.root.glob("Road Trip.*")).read_text(encoding="utf-8")
+        self.assertIn("\n./#1 Dads/Golden Repair/So Soldier.mp3\n", m3u)
 
     def test_metadata_rewrite_gets_the_existing_path(self):
         self.values["overwrite_existing_metadata"] = True

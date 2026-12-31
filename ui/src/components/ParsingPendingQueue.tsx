@@ -11,7 +11,7 @@ import {
   Square,
   Trash2
 } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { getServiceInfo } from "../lib/catalogServices";
 import {
   DownloadProfile,
@@ -41,7 +41,7 @@ interface ParsingPendingQueueProps {
   onDeleteJob: (jobId: string) => Promise<void>;
   onClearCompletedJobs: () => Promise<void>;
   onQueuePendingItems: (itemIds: string[], profileId?: string) => Promise<void>;
-  onRemovePendingItems: (itemIds: string[]) => Promise<void>;
+  onRemovePendingItems: (itemIds: string[]) => Promise<boolean>;
   onClearAllPending: () => Promise<void>;
   onRefresh?: () => Promise<void>;
 }
@@ -69,6 +69,14 @@ export const ParsingPendingQueue: React.FC<ParsingPendingQueueProps> = ({
   const [selectedService, setSelectedService] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setSelectedItemIds((prev) => {
+      const staged = new Set(pendingItems.map((item) => item.id));
+      const next = new Set([...prev].filter((id) => staged.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [pendingItems]);
   const [jobFilterId, setJobFilterId] = useState<string | null>(null);
 
 
@@ -138,8 +146,8 @@ export const ParsingPendingQueue: React.FC<ParsingPendingQueueProps> = ({
   const handleRemoveSelected = async () => {
     const ids = Array.from(selectedItemIds);
     if (ids.length === 0) return;
-    await onRemovePendingItems(ids);
-    setSelectedItemIds(new Set());
+    const removed = await onRemovePendingItems(ids);
+    if (removed) setSelectedItemIds(new Set());
   };
 
   const handleProfileChange = async (profileId: string) => {
