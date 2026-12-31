@@ -5,8 +5,9 @@ IP address, ``localhost``, a name with no dot (``nas``, a Docker service name)
 or a name under a suffix kept for private networks (see _HOME_SUFFIXES).  A DNS
 rebinding page must send a public DNS name that its owner controls as the Host,
 and none of those forms can be one.  ONTHESPOT_ALLOWED_HOSTS adds more names, as
-a list without ports, split on commas or spaces; ``*.example.com`` covers every name that
-ends in ``.example.com``, and ``*`` turns the Host check off.
+a list split on commas or spaces, where a scheme or a port is ignored;
+``*.example.com`` covers every name that ends in ``.example.com``, and ``*``
+turns the Host check off.
 
 A request with an Origin header, whatever its method, passes only if the Origin
 has the same host and port as the request's own Host header or is in the CORS
@@ -88,7 +89,7 @@ def token_cookie_name(scope: Scope) -> str:
     return f"{TOKEN_COOKIE}_{port or _DEFAULT_PORTS.get(scope.get('scheme'), 0)}"
 
 
-def env_list(name: str) -> list[str]:
+def _env_list(name: str) -> list[str]:
     """Return the entries of a comma- or space-separated environment variable."""
     return os.environ.get(name, "").replace(",", " ").split()
 
@@ -133,20 +134,49 @@ def _join_origin(scheme: str, name: str, port: int | None) -> str:
     return f"{scheme}://{name}" + (f":{port}" if port else "")
 
 
-def _frame_ancestors() -> list[str]:
-    """Return the valid origins in ONTHESPOT_FRAME_ANCESTORS and log the others.
+def env_origins(name: str) -> list[str]:
+    """Return the origins in an environment variable as browsers send them; log bad entries.
 
-    An entry must be exactly ``scheme://host[:port]``.  It goes into a response
-    header, so anything more could add a rule of its own.
+    That form is lower case, with no default port.  Apart from one slash at the
+    end, an entry must be exactly ``scheme://host[:port]``: frame origins go into
+    a response header, where anything more could add a rule of its own.  A host
+    with an empty part (``a..b``) and a port above 65535 are bad too.
     """
     origins = []
-    for entry in env_list(FRAME_ANCESTORS_ENV):
-        parts = _split_origin(entry)
-        if parts and _join_origin(*parts) == entry.lower():
-            origins.append(entry.lower())
+    for entry in _env_list(name):
+        origin = entry.lower().removesuffix("/")
+        parts = _split_origin(origin)
+        scheme, host, port = parts or ("", "", None)
+        if _join_origin(scheme, host, port) == origin and all(host.split(".")) and (port or 0) <= 65535:
+            origins.append(_join_origin(scheme, host, None if port == _DEFAULT_PORTS[scheme] else port))
         else:
-            logger.warning(f"{FRAME_ANCESTORS_ENV}: ignoring {entry!r}, use the form https://name:port")
+            logger.warning(f"{name}: ignoring {entry!r}, use the form https://name:port")
     return origins
+
+
+def _allowed_hosts() -> list[str]:
+    """Return the names in ONTHESPOT_ALLOWED_HOSTS and log the bad entries.
+
+    A scheme, a port and one slash at the end are dropped.  Only a bare ``*`` is
+    kept as ``*``, so ``https://*`` cannot turn the Host check off.  A name with
+    an empty part (``a..b``) is bad.
+    """
+    hosts = []
+    for entry in _env_list(ALLOWED_HOSTS_ENV):
+        if entry == "*":
+            hosts.append(entry)
+            continue
+        rest = re.sub(r"^https?://", "", entry.lower()).removesuffix("/")
+        wildcard = "*." if rest.startswith("*.") else ""
+        host = _split_host(rest.removeprefix(wildcard))
+        if host and all(host[0].split(".")):
+            hosts.append(wildcard + host[0])
+        else:
+            logger.warning(
+                f"{ALLOWED_HOSTS_ENV}: ignoring {entry!r}, use the form name.example.com. "
+                "IP addresses need no entry."
+            )
+    return hosts
 
 
 def _is_private_name(name: str) -> bool:
@@ -180,7 +210,7 @@ class HostCheckMiddleware:
 
     def __init__(self, app: ASGIApp, allowed_hosts: Iterable[str]) -> None:
         self.app = app
-        self.allowed_hosts = tuple(host.removesuffix(".") for host in allowed_hosts)
+        self.allowed_hosts = tuple(allowed_hosts)
         self.log = _RefusalLog()
 
     def _allowed(self, name: str) -> bool:
@@ -375,9 +405,9 @@ def install_http_guards(app, cors_origins: Iterable[str]) -> None:
     token = os.environ.get(API_TOKEN_ENV, "")
     if token:
         app.add_middleware(TokenGateMiddleware, token=token)
-    ancestors = _frame_ancestors()
+    ancestors = env_origins(FRAME_ANCESTORS_ENV)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=cors_origins, framed=bool(ancestors))
-    hosts = [host.lower() for host in env_list(ALLOWED_HOSTS_ENV)]
+    hosts = _allowed_hosts()
     if "*" not in hosts:
         app.add_middleware(HostCheckMiddleware, allowed_hosts=hosts)
     app.add_middleware(FrameHeadersMiddleware, ancestors=ancestors)

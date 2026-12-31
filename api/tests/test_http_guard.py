@@ -16,7 +16,7 @@ from onthespot.http_guard import (
     CORS_ORIGINS_ENV,
     FRAME_ANCESTORS_ENV,
     TOKEN_COOKIE,
-    env_list,
+    env_origins,
     install_http_guards,
     token_cookie_name,
 )
@@ -85,18 +85,41 @@ def build_app(allowed_hosts, token=None, frame_ancestors=None):
     return app
 
 
-class EnvListTests(unittest.TestCase):
-    def test_entries_are_split_on_commas_and_spaces(self):
-        for value, entries in (
-            ("", []),
-            (" , ", []),
-            ("http://localhost:3000", ["http://localhost:3000"]),
-            (" http://a:1 , http://b,http://c http://d", ["http://a:1", "http://b", "http://c", "http://d"]),
-        ):
-            with patch.dict("os.environ", {CORS_ORIGINS_ENV: value}):
-                self.assertEqual(env_list(CORS_ORIGINS_ENV), entries, value)
+class EnvOriginsTests(unittest.TestCase):
+    def origins(self, value):
+        with patch.dict("os.environ", {CORS_ORIGINS_ENV: value}):
+            return env_origins(CORS_ORIGINS_ENV)
+
+    def test_unset_and_empty_give_no_origins(self):
+        for value in ("", " , "):
+            self.assertEqual(self.origins(value), [], value)
         with patch.dict("os.environ", clear=True):
-            self.assertEqual(env_list(CORS_ORIGINS_ENV), [])
+            self.assertEqual(env_origins(CORS_ORIGINS_ENV), [])
+
+    def test_entries_are_split_on_commas_and_spaces(self):
+        self.assertEqual(
+            self.origins(" http://a:1 , http://b,http://c http://d"),
+            ["http://a:1", "http://b", "http://c", "http://d"],
+        )
+
+    def test_entries_take_the_form_browsers_send(self):
+        for value, origin in (
+            ("HTTP://LocalHost:3000/", "http://localhost:3000"),
+            ("https://Music.Example.com/", "https://music.example.com"),
+            ("https://music.example.com:443", "https://music.example.com"),
+            ("http://nas:80", "http://nas"),
+            ("http://nas:443", "http://nas:443"),
+            ("http://[::1]:3000", "http://[::1]:3000"),
+        ):
+            self.assertEqual(self.origins(value), [origin], value)
+
+    def test_each_unusable_entry_is_logged_once(self):
+        value = "*, music.example.com, https://a.example/x, https://b.example//, https://a..b, http://nas:99999, http://ok:1"
+        with self.assertLogs("http_guard", level="WARNING") as logs:
+            self.assertEqual(self.origins(value), ["http://ok:1"])
+        messages = [record.getMessage() for record in logs.records]
+        self.assertEqual(len(messages), 6)
+        self.assertIn("ONTHESPOT_CORS_ORIGINS: ignoring '*'", messages[0])
 
 
 class DefaultHostTests(unittest.TestCase):
@@ -300,8 +323,43 @@ class AllowedHostsTests(unittest.TestCase):
         self.assertEqual(self.post("*", "any.example", "http://evil.example"), 403)
 
     def test_blank_or_malformed_value_keeps_the_built_in_check(self):
-        for listed in (" , ", "*.", "."):
-            self.assertEqual(self.post(listed, "evil.example"), 400, listed)
+        self.assertEqual(self.post("", "evil.example"), 400)
+        self.assertEqual(self.post(" , ", "evil.example"), 400)
+        for listed in (
+            "*.",
+            ".",
+            "https://*",
+            "*:8443",
+            "*/",
+            "**",
+            ".evil.example",
+            "evil..example",
+            "evil.example/app",
+            "ftp://evil.example",
+            "https://user@evil.example",
+        ):
+            with self.subTest(listed=listed):
+                with self.assertLogs("http_guard", level="WARNING") as logs:
+                    build_app(listed)
+                self.assertEqual(len(logs.records), 1)
+                self.assertIn(
+                    f"ONTHESPOT_ALLOWED_HOSTS: ignoring {listed!r}",
+                    logs.records[0].getMessage(),
+                )
+                self.assertEqual(self.post(listed, "evil.example"), 400)
+                self.assertEqual(self.post(listed, "nas"), 200)
+
+    def test_scheme_port_and_slash_are_dropped(self):
+        for listed in (
+            "https://X.example.com",
+            "x.example.com:8443",
+            "http://x.example.com:8443/",
+            "x.example.com.",
+            "https://*.example.com:8443",
+        ):
+            with self.subTest(listed=listed), self.assertNoLogs("http_guard", "WARNING"):
+                self.assertEqual(self.post(listed, "x.example.com:8443"), 200)
+                self.assertEqual(self.post(listed, "x.example.com"), 200)
 
 
 class GuardsOnTests(unittest.TestCase):
@@ -512,7 +570,7 @@ class FrameHeaderTests(unittest.TestCase):
 
     def test_listed_origins_are_added_and_x_frame_options_is_left_out(self):
         for value in (
-            "https://Dash.example.com http://nas:3000",
+            "https://Dash.example.com/ http://nas:3000",
             "https://dash.example.com, http://nas:3000",
         ):
             self.assertFraming(
@@ -529,7 +587,7 @@ class FrameHeaderTests(unittest.TestCase):
             "https:",
             "https://",
             "javascript://dash.example.com",
-            "https://dash.example.com/",
+            "https://dash.example.com//",
             "https://dash.example.com/x",
             "https://dash.example.com;script-src",
             "https://dash.example.com?q",
