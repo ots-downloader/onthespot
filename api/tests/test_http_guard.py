@@ -212,14 +212,19 @@ class RefusalMessageTests(unittest.TestCase):
             text = self.get(Host="music.example.com:6767")
         self.assertEqual(
             text,
-            'OnTheSpot does not accept the address "music.example.com". '
-            "Add it to ONTHESPOT_ALLOWED_HOSTS.",
+            'OnTheSpot does not accept the address "music.example.com". Add it to '
+            "ONTHESPOT_ALLOWED_HOSTS only if you use it to open OnTheSpot. "
+            "Otherwise ignore this message.",
         )
 
-    def test_refused_origin_names_the_fix(self):
+    def test_refused_origin_names_the_sender_and_when_to_allow_it(self):
         for origin in ("https://music.example.com", "https://music.example.com:8443"):
-            text = self.get(Origin=origin)
-            self.assertIn(f"Set ONTHESPOT_CORS_ORIGINS={origin} if", text)
+            self.assertEqual(
+                self.get(Origin=origin),
+                f"OnTheSpot refused a request from {origin}. Add this address to "
+                "ONTHESPOT_CORS_ORIGINS only if you use it to open OnTheSpot, for "
+                "example behind a reverse proxy. Otherwise ignore this message.",
+            )
 
     def test_unusable_origin_is_not_echoed(self):
         for origin in ("null", "https://a.example<script>", "ftp://a.example"):
@@ -249,7 +254,7 @@ class RefusalMessageTests(unittest.TestCase):
             self.get(Origin="https://b.example<script>")
         messages = [record.getMessage() for record in logs.records]
         self.assertEqual(len(messages), 3)
-        self.assertIn("ONTHESPOT_CORS_ORIGINS=https://a.example ", messages[0])
+        self.assertIn("from https://a.example. Add", messages[0])
         self.assertNotIn("script", messages[2])
         with self.assertLogs("http_guard", level="WARNING") as logs:
             for number in range(_MAX_LOGGED + 20):

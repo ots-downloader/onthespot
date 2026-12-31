@@ -197,8 +197,8 @@ class HostCheckMiddleware:
                     message = "The request has no valid Host header."
                 else:
                     message = (
-                        f'OnTheSpot does not accept the address "{host[0]}". '
-                        f"Add it to {ALLOWED_HOSTS_ENV}."
+                        f'OnTheSpot does not accept the address "{host[0]}". Add it to {ALLOWED_HOSTS_ENV} '
+                        "only if you use it to open OnTheSpot. Otherwise ignore this message."
                     )
                     self.log.add(message)
                 await JSONResponse({"detail": message}, status_code=400)(scope, receive, send)
@@ -240,14 +240,18 @@ class OriginCheckMiddleware:
 
     @staticmethod
     def _origin_refusal(origin: str) -> str:
-        """Name the fix, with the Origin reduced to scheme://host[:port]."""
-        message = "OnTheSpot does not accept requests from this web address."
+        """Name the sender, as scheme://host[:port], and say when to allow it.
+
+        The sender may be a hostile site and the log view shows this text, so it
+        must not read as advice to allow every address it names.
+        """
         sent = _split_origin(origin)
         if sent is None:
-            return message
+            return "OnTheSpot refused a request from an unknown web address."
         return (
-            f"{message} Set {CORS_ORIGINS_ENV}={_join_origin(*sent)} "
-            "if OnTheSpot runs behind a reverse proxy."
+            f"OnTheSpot refused a request from {_join_origin(*sent)}. Add this address to {CORS_ORIGINS_ENV} "
+            "only if you use it to open OnTheSpot, for example behind a reverse proxy. "
+            "Otherwise ignore this message."
         )
 
     def _other_site_refused(self, scope: Scope) -> bool:
