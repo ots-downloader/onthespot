@@ -41,7 +41,7 @@ interface ParsingPendingQueueProps {
   onDeleteJob: (jobId: string) => Promise<void>;
   onClearCompletedJobs: () => Promise<void>;
   onQueuePendingItems: (itemIds: string[], profileId?: string) => Promise<void>;
-  onRemovePendingItems: (itemIds: string[]) => Promise<void>;
+  onRemovePendingItems: (itemIds: string[]) => Promise<boolean>;
   onClearAllPending: () => Promise<void>;
   onRefresh?: () => Promise<void>;
 }
@@ -138,8 +138,8 @@ export const ParsingPendingQueue: React.FC<ParsingPendingQueueProps> = ({
   const handleRemoveSelected = async () => {
     const ids = Array.from(selectedItemIds);
     if (ids.length === 0) return;
-    await onRemovePendingItems(ids);
-    setSelectedItemIds(new Set());
+    const removed = await onRemovePendingItems(ids);
+    if (removed) setSelectedItemIds(new Set());
   };
 
   const handleProfileChange = async (profileId: string) => {
