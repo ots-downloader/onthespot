@@ -39,7 +39,7 @@ def tidal_add_account_pt2(device_code):
     # Initially written together only seperated so main ui can receive
     # and display url before starting worker in a thread
     # device_code, verification_url = tidal_add_account_pt1
-    logger.info(f"Visit the following url to login: {device_code}")
+    logger.info("Waiting for the Tidal login to be approved in the browser...")
     counter = 0
     while True:
         data = {}

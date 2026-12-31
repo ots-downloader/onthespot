@@ -92,6 +92,107 @@ container is already your own user.
 to the data folders, add `--user 1000:1000` (or your `PUID:PGID`) after `exec`,
 so the app can still change the files it makes.
 
+### Security settings
+
+The app checks each request before it answers. These checks are on by default,
+and most home installs need no setup. You can open the app by:
+
+- an IP address, such as `192.168.1.50`
+- `localhost`
+- a name with no dot, such as `nas`
+- a name that ends in `.local`, `.localhost`, `.localdomain`, `.home`,
+  `.home.arpa`, `.internal` or `.lan`
+
+The app refuses any other address, and it refuses changes that other websites
+try to make. A normal link to the app still works. It also stops other websites
+from showing the app inside their own page (see **Dashboards** below).
+
+These checks stop other websites from using the app through your browser.
+They do not stop a person or a device on your network: anyone who can open the
+app has full control of it, unless you set `ONTHESPOT_API_TOKEN`. So do not
+open the app's port to the internet.
+
+| Variable | Default | Use |
+| --- | --- | --- |
+| `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas or spaces; `*.example.com` allows every name that ends in `.example.com`; the app ignores `https://` and a port |
+| `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas or spaces, such as `https://music.example.com`; only `http://` and `https://` addresses work, and `*` does not |
+| `ONTHESPOT_FRAME_ANCESTORS` | not set | full web addresses of dashboards that may show the app inside their own page, separated by commas or spaces |
+| `ONTHESPOT_API_TOKEN` | not set | a secret that each browser must give once before it can use the app |
+
+Put the ones you need in the `.env` file next to `compose.yml`, for example:
+
+```dotenv
+ONTHESPOT_ALLOWED_HOSTS=music.example.com
+```
+
+Then run `docker compose up -d`. A blank value is the same as no value. If the
+app cannot use an entry in the first three, it skips the entry and writes a
+warning to the log.
+
+**Domain or Tailscale name.** If you open the app by a public name, such as
+`music.example.com` or `nas.your-tailnet.ts.net`, add that name to
+`ONTHESPOT_ALLOWED_HOSTS`. Do the same for a router name that is not in the
+list above, such as `nas.fritz.box`. Without it the page shows "OnTheSpot does
+not accept the address" and the name to add.
+
+The value `*` turns the address check off. That removes the protection against a
+hostile website that points its own name at the app, so use `*` only for a short
+test. The check on other websites stays on.
+
+**Reverse proxy.** If the proxy passes on the original `Host` header with its
+port, only the rule above applies. If the proxy changes the `Host` header, or
+drops a port that is not 80 or 443, the page opens but its buttons fail with
+the notice "Request refused". Then set `ONTHESPOT_CORS_ORIGINS` to the address
+in your browser, such as `https://music.example.com`, with the port if it has
+one.
+
+**Dashboards.** By default no other website can show the app inside its own
+page. If you use a dashboard that does this, set `ONTHESPOT_FRAME_ANCESTORS` to
+the dashboard's address, such as `https://dash.example.com` or
+`http://nas:3000`. If the dashboard uses `https`, the app must use it too. If
+you also set a token, the dashboard must have the same host or domain name as
+the app.
+
+**Token.** With `ONTHESPOT_API_TOKEN` set, open
+`http://SERVER-IP:6767/auth?t=YOUR-TOKEN` once in each browser. The app then
+stores a cookie and opens the UI. You may need to do this again after you close
+the browser. Use a long random value with only letters, digits, `-` and `_`.
+When you open that link, the token appears in the container's own output
+(`docker logs`), so keep those logs private. The Docker health check does not
+send the token, so Docker marks the container unhealthy while the token is set.
+The app itself still runs.
+
+**FFmpeg arguments.** The **Custom FFmpeg Arguments** setting (`ffmpeg_args`)
+takes only the options below. You can add a stream name to an option, such as
+`-b:a`.
+
+| Kind | Options |
+| --- | --- |
+| Codec | `-c`, `-codec`, `-acodec`, `-profile`, `-preset`, `-tune`, `-strict`, `-application`, `-frame_duration`, `-vbr` |
+| Bitrate and quality | `-b`, `-ab`, `-maxrate`, `-minrate`, `-bufsize`, `-q`, `-qscale`, `-aq`, `-crf`, `-compression_level`, `-cutoff` |
+| Sound format | `-ar`, `-ac`, `-sample_fmt`, `-channel_layout`, `-ch_layout` |
+| Tags and container | `-metadata`, `-map_metadata`, `-id3v2_version`, `-write_id3v1`, `-write_xing`, `-movflags` |
+| Filters | `-af`, `-filter` |
+| Trim | `-ss`, `-t`, `-to` |
+| Other | `-threads`, `-loglevel`, `-v`, `-vn`, `-an`, `-sn`, `-dn`, `-hide_banner`, `-nostats` |
+
+`-af` and `-filter` take only these filters: `acompressor`, `afade`, `aformat`,
+`alimiter`, `apad`, `aresample`, `atempo`, `atrim`, `bass`, `dynaudnorm`,
+`equalizer`, `highpass`, `loudnorm`, `lowpass`, `pan`, `silenceremove`,
+`treble`, `volume`. Filter values cannot contain quotes or square brackets.
+
+`-ss`, `-t` and `-to` take a time, such as `5`, `1:30` or `200ms`. They cut every
+file the app converts, and the part they cut off is not kept. A track shorter
+than the `-ss` time becomes an empty file. The `-to` time must be later than the
+`-ss` time.
+
+The app does not re-encode video, so `-crf`, `-preset` and `-tune` do not change
+video files. `-preset` stops every conversion if your FFmpeg has no encoder that
+takes it.
+
+No argument can contain a slash, a backslash or a control character. If a saved
+value is not allowed, the app uses the default and writes a warning to the log.
+
 ### Images
 
 | Image | Tags |
@@ -204,7 +305,23 @@ to the current user's Music and Videos folders. On Linux, settings default to
 
 ## Frontend development
 
-Run the backend command above, then start Vite in a second terminal:
+The app refuses requests from other web addresses, and Vite serves the UI on its
+own port. So set `ONTHESPOT_CORS_ORIGINS` to Vite's address in the terminal
+where you run the backend command above:
+
+```bash
+export ONTHESPOT_CORS_ORIGINS=http://localhost:3000
+```
+
+In PowerShell, use `$env:ONTHESPOT_CORS_ORIGINS = "http://localhost:3000"`.
+
+Tell the UI where the API is, in a file named `ui/.env.local`:
+
+```dotenv
+VITE_API_URL=http://localhost:6767
+```
+
+Then start Vite in a second terminal:
 
 ```bash
 cd ui
@@ -212,7 +329,10 @@ npm ci
 npm run dev
 ```
 
-The development UI opens on port `3000` and talks to the API on port `6767`.
+Open `http://localhost:3000`. If you use another address, such as
+`http://127.0.0.1:3000`, put that one in `ONTHESPOT_CORS_ORIGINS`.
+The **Download File** button in the queue does not work in this setup, because
+the UI and the API have different addresses.
 The production Docker image does not run Vite and does not require a separate
 frontend port.
 

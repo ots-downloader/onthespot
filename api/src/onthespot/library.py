@@ -24,6 +24,7 @@ import music_tag
 from mutagen import File as MutagenFile
 
 from .otsconfig import config
+from .setting_checks import on_one_line
 
 
 AUDIO_EXTENSIONS = {
@@ -688,5 +689,5 @@ def write_m3u(name: str, paths: list[str]) -> str:
     with open(target, "w", encoding="utf-8") as handle:
         handle.write("#EXTM3U\n")
         for path in valid_paths:
-            handle.write(f"{path}\n")
+            handle.write(f"{on_one_line(path)}\n")
     return target

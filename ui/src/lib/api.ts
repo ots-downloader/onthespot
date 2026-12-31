@@ -17,6 +17,7 @@ import {
   YouTubeAuthentication,
   YouTubeAuthenticationStatus
 } from "../types";
+import { notify } from "./notifications";
 
 const config = {
   // Production UI is served by FastAPI, so use the current browser origin.
@@ -66,7 +67,15 @@ async function request(
   ) {
     headers.set("Content-Type", "application/json");
   }
-  return fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 403) await notifyRefusal(response.clone());
+  return response;
+}
+
+/** Shows the server's reason for a 403, which most callers replace with their own message. */
+async function notifyRefusal(response: Response): Promise<void> {
+  const message = await readErrorDetail(response, "");
+  if (message) notify({ id: "request-refused", title: "Request refused", message, status: "error" });
 }
 
 export async function checkServerHealth(): Promise<{
@@ -127,7 +136,8 @@ export async function resetOTSConfig(): Promise<OTSConfig> {
 }
 export async function updateOTSConfigValue<K extends keyof OTSConfig>(
   key: K,
-  value: OTSConfig[K]
+  value: OTSConfig[K],
+  onError?: (detail: string) => void
 ): Promise<boolean> {
   const payload = {
     [key]: value,
@@ -143,11 +153,11 @@ export async function updateOTSConfigValue<K extends keyof OTSConfig>(
 
   if (!response.ok) {
     const errorData = await response.json();
-    console.error(
-      errorData.detail 
-        ? (typeof errorData.detail === "string" ? errorData.detail : JSON.stringify(errorData.detail))
-        : `Failed to update setting '${String(key)}' (Status ${response.status})`
-    );
+    const detail = errorData.detail
+      ? (typeof errorData.detail === "string" ? errorData.detail : JSON.stringify(errorData.detail))
+      : `Failed to update setting '${String(key)}' (Status ${response.status})`;
+    console.error(detail);
+    onError?.(detail);
     return false
   } else {
     return response.ok
@@ -233,17 +243,17 @@ export async function executeQueueBatchAction(
 }
 
 export async function clearCompletedDownloads(): Promise<void> {
-  const res = await request("/queue/downloads/clear?status=Downloaded");
+  const res = await request("/queue/downloads/clear?status=Downloaded", { method: "POST" });
   if (!res.ok) throw new Error("Failed to clear completed downloads");
 }
 
 export async function clearFailedDownloads(): Promise<void> {
-  const res = await request("/queue/downloads/clear?status=Failed");
+  const res = await request("/queue/downloads/clear?status=Failed", { method: "POST" });
   if (!res.ok) throw new Error("Failed to clear failed downloads");
 }
 
 export async function retryFailedDownloads(): Promise<void> {
-  const res = await request("/queue/downloads/retryfailed");
+  const res = await request("/queue/downloads/retryfailed", { method: "POST" });
   if (!res.ok) throw new Error("Failed to retry failed downloads");
 }
 

@@ -65,14 +65,16 @@ from .export_locations import (
     set_playlist_backup_directory,
     write_export_file,
 )
+from .http_guard import CORS_ORIGINS_ENV, env_origins, install_http_guards
 from .library import (
     export_index,
     import_index,
     verify_file,
 )
 from .metadata_identify import apply_manual_match, search_manual_matches
-from .otsconfig import config
+from .otsconfig import API_REFUSED_KEYS, config
 from .parse_item import search
+from .path_guard import is_within
 from .parsingworker import ParsingWorker
 from .resources.exceptions import QueueFullError, UnsupportedItemError
 from .runtimedata import (
@@ -90,6 +92,7 @@ from .runtimedata import (
     subscribe_websocket,
     unsubscribe_websocket,
 )
+from .setting_checks import SETTING_CHECKS
 from .statistics import clear_history, export_history, import_history
 from .updater import (
     check_for_updates,
@@ -378,14 +381,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Production requests are same-origin because FastAPI serves the UI. Vite's
-# local development origins remain enabled, and operators can add explicit
-# cross-origin frontends with a comma-separated ONTHESPOT_CORS_ORIGINS value.
-cors_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
-cors_origins.extend(
-    origin.strip() for origin in os.environ.get("ONTHESPOT_CORS_ORIGINS", "").split(",") if origin.strip()
-)
-cors_origins = list(dict.fromkeys(cors_origins))
+# Requests are same-origin because FastAPI serves the UI, so no other origin is
+# allowed by default. ONTHESPOT_CORS_ORIGINS adds some, such as Vite's dev server.
+cors_origins = env_origins(CORS_ORIGINS_ENV)
 
 # Register correct MIME types for frontend files
 mimetypes.add_type("application/javascript", ".js")
@@ -398,6 +396,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Last so it runs first: frame headers, Host and Origin checks, and the token gate if its variable is set (see http_guard).
+install_http_guards(app, cors_origins)
 
 
 ##PROFILES ENDPOINTS
@@ -712,7 +712,7 @@ async def verify_download_queue(request: QueueVerify):
     }
 
 
-@app.get("/queue/downloads/clear")
+@app.post("/queue/downloads/clear")
 async def remove_queue_items(status: str = "Completed"):
     """
     Endpoint to clear items from the download queue based on their status.
@@ -900,7 +900,7 @@ async def identify_apply(request: IdentifyApplyRequest):
         raise HTTPException(status_code=500, detail="Manual iTunes apply failed") from exc
 
 
-@app.get("/queue/downloads/retryfailed")
+@app.post("/queue/downloads/retryfailed")
 async def retry_failed_items():
     """
     Endpoint to retry all failed or cancelled items in the download queue.
@@ -931,12 +931,17 @@ async def download_file(lid):
     :return: File response containing the downloaded file.
     """
     file_path = None
+    # Same roots _resolve_paths writes under.
+    roots = [config.get("audio_download_path"), config.get("video_download_path")]
     with download_queue_lock:
         for item in download_queue.values():
             if item.local_id == int(lid) and item.file_path != "":
                 file_path = item.file_path
+                roots.append(item.download_profile.download_path)
     if not file_path or not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="Downloaded file not found")
+    if not is_within(file_path, roots):
+        raise HTTPException(status_code=403, detail="Downloaded file is outside the download folder")
     file_name = os.path.basename(file_path)
     media_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
     return FileResponse(file_path, media_type=media_type, filename=file_name)
@@ -978,8 +983,16 @@ async def get_config():
 
 @app.patch("/config/set", status_code=status.HTTP_200_OK)
 async def update_partial_config(patch_data: dict):
+    """Set every key in the body, or none of them if any is refused."""
     model_fields = AppSettings.model_fields
-    result = None
+    validated = {}
+
+    for key in patch_data:
+        if key in API_REFUSED_KEYS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"'{key}' cannot be set through the API. {API_REFUSED_KEYS[key]}",
+            )
 
     for key, value in patch_data.items():
         # 1. Verify the key exists in AppSettings
@@ -1002,10 +1015,17 @@ async def update_partial_config(patch_data: dict):
                 detail=f"Invalid value for field '{key}': {exc.errors()}",
             )
 
-        # 3. Store the validated value
-        result = config.set(key, validated_value)
+        # These reach the ffmpeg command line or a written file, so refuse
+        # anything beyond what the setting is for.
+        if key in SETTING_CHECKS:
+            try:
+                SETTING_CHECKS[key](validated_value)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return result
+        validated[key] = validated_value
+
+    return config.set_many(validated)
 
 
 @app.post("/config/save")

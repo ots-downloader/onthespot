@@ -12,8 +12,16 @@ from pydantic_core import PydanticUndefined
 
 from .basemodels import AppSettings
 from .credentials import CREDENTIAL_KEYS, CredentialStore
+from .setting_checks import SETTING_CHECKS
 
 logger = logging.getLogger(__name__)
+
+# PATCH /config/set refuses these keys; they stay settable in otsconfig.json.
+API_REFUSED_KEYS = {
+    # yt-dlp writes its cookie jar to this path, so only the validated
+    # /accounts/youtube-auth routes may set it.
+    "youtube_cookies_file": "Use the YouTube sign-in under Accounts to set the cookies file.",
+}
 
 
 def _expanded_path(value: str) -> str:
@@ -119,6 +127,10 @@ class Config:
         self.__default_cfg_path = os.path.join(os.path.dirname(__file__), "otsconfig_default.json")
         self.__model_fields = AppSettings.model_fields
         self.session_uuid = str(uuid.uuid4())
+        # Warnings from loading the saved config. Config loads before runtimedata adds the log handlers,
+        # so these are printed now and runtimedata logs them once its handlers exist.
+        self.load_warnings: list[str] = []
+        self.__loading = True
 
         # Load default config
         try:
@@ -177,6 +189,7 @@ class Config:
                 continue
 
         self.__config = validated_config
+        self.__loading = False
 
         # Keep existing configuration from pinning the UI to an older
         # release after the Docker image has been upgraded.
@@ -259,6 +272,17 @@ class Config:
             else:
                 print(f"can't validate key or no default provided for: {key}, skipping...")
                 return None
+
+        if key in SETTING_CHECKS:
+            try:
+                SETTING_CHECKS[key](validated_value)
+            except ValueError as exc:
+                default = field_info.get_default(call_default_factory=True)
+                validated_value = copy.deepcopy(self.__template_data.get(key, default))
+                message = f"saved {key} refused: {exc}. Using the default {key} {validated_value!r}."
+                print(f"WARNING: {message}")
+                if self.__loading:
+                    self.load_warnings.append(message)
 
         return validated_value
 
@@ -344,6 +368,12 @@ class Config:
             )
         snapshot["accounts"] = accounts
 
+        # Blank every other credential so a key added to CREDENTIAL_KEYS later
+        # is covered too. The UI shows the _configured flag instead.
+        for key in CREDENTIAL_KEYS - {"accounts"}:
+            snapshot[f"{key}_configured"] = bool(snapshot.get(key))
+            snapshot[key] = ""
+
         return snapshot
 
     def set(self, key, value):
@@ -355,10 +385,30 @@ class Config:
         :param value: The value to associate with the key.
         :return: The value that was set.
         """
-        if key in CREDENTIAL_KEYS:
-            self.__credential_values[key] = value.copy() if isinstance(value, (list, dict)) else value
-            self.__credentials.save(self.__credential_values)
-            return value
+        return self.set_many({key: value})
+
+    def set_many(self, values):
+        """Set each key in *values*, writing the credential store at most once.
+
+        The store is written first, so a value it cannot hold raises before any
+        key has changed.
+
+        :return: What set() returns for the last key, or None for no keys.
+        """
+        credentials = {
+            key: value.copy() if isinstance(value, (list, dict)) else value
+            for key, value in values.items()
+            if key in CREDENTIAL_KEYS
+        }
+        if credentials:
+            self.__credentials.save({**self.__credential_values, **credentials})
+            self.__credential_values.update(credentials)
+        result = None
+        for key, value in values.items():
+            result = value if key in credentials else self.__set(key, value)
+        return result
+
+    def __set(self, key, value):
         if key.startswith("_"):
             self.__config[key] = value
         elif self.validate_value(value, key) is not None:

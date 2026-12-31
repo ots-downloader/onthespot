@@ -33,11 +33,59 @@ import { PageHeader } from "./PageHeader";
 /* SettingsPage Component                                                     */
 /* -------------------------------------------------------------------------- */
 
+// Keeps the typed text locally and saves on blur or Enter, so a half-typed
+// list is never sent; the server's reason for a refusal shows under the field.
+const StringArrayInput = ({ field, value, onUpdateValue }: { field: any; value: unknown; onUpdateValue: SettingsPageProps["onUpdateValue"] }) => {
+  const delimiter = field.delimiter ?? " ";
+  const saved = Array.isArray(value) ? value.join(delimiter) : "";
+  const [text, setText] = useState(saved);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setText(saved);
+    setError(null);
+  }, [saved]);
+
+  const commit = async () => {
+    const parts = text.split(delimiter).filter(Boolean);
+    if (parts.join(delimiter) === saved) return;
+    let detail = "";
+    const ok = await onUpdateValue(field.key, parts, (d: string) => (detail = d));
+    setError(ok ? null : detail || "Could not save this setting.");
+  };
+
+  return (
+    <TextInput
+      label={field.label}
+      value={text}
+      onChange={setText}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") commit();
+      }}
+      aria-invalid={error ? true : undefined}
+      description={
+        error ? (
+          <>
+            <span role="alert" className="block text-danger-fg">
+              {error}
+            </span>
+            {field.description}
+          </>
+        ) : (
+          field.description
+        )
+      }
+      placeholder={field.placeholder}
+      size="md"
+    />
+  );
+};
+
 interface SettingsPageProps {
   config: OTSConfig;
   profiles: DownloadProfile[];
   activeProfile: string;
-  onUpdateValue: (key: string, value: any) => Promise<boolean>;
+  onUpdateValue: (key: string, value: any, onError?: (detail: string) => void) => Promise<boolean>;
   onSave: () => Promise<boolean>;
   onReset: () => Promise<void>;
   onActivateProfile: (profileId: string) => Promise<void>;
@@ -88,8 +136,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const handleSaveAll = async () => {
     setIsSaving(true);
     setTargetBackendUrl(localBackendUrl);
-    await onSave();
+    const saved = await onSave();
     setIsSaving(false);
+    if (!saved) return;
     setIsSavedNotice(true);
     setTimeout(() => setIsSavedNotice(false), 2500);
   };
@@ -177,19 +226,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       case "string-array":
         return (
           <div key={field.key}>
-            <TextInput
-              label={field.label}
-              value={Array.isArray(rawVal) ? rawVal.join(field.delimiter ?? " ") : ""}
-              onChange={(val) =>
-                onUpdateValue(
-                  field.key,
-                  val.split(field.delimiter ?? " ").filter(Boolean)
-                )
-              }
-              description={field.description}
-              placeholder={field.placeholder}
-              size="md"
-            />
+            <StringArrayInput field={field} value={rawVal} onUpdateValue={onUpdateValue} />
           </div>
         );
 
@@ -448,7 +485,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {[
                   { key: "m3u_path_formatter", label: "M3U Path Formatter", type: "text" },
-                  { key: "m3u_format", label: "M3U Format Flavor", type: "text" },
+                  {
+                    key: "m3u_format",
+                    label: "M3U Format Flavor",
+                    type: "select",
+                    defaultValue: "m3u8",
+                    options: [
+                      { value: "m3u8", label: "M3U8" },
+                      { value: "m3u", label: "M3U" },
+                    ],
+                  },
                   { key: "extinf_separator", label: "EXTINF Separator", type: "text" },
                   { key: "extinf_label", label: "EXTINF Label Pattern", type: "text" },
                 ].map(renderInput)}

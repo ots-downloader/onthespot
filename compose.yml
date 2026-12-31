@@ -16,6 +16,11 @@ services:
       ONTHESPOTCACHEDIR: /root/.config/onthespot/cache
       # Blank means the bgutil-provider container below.
       ONTHESPOT_BGUTIL_URL: ${ONTHESPOT_BGUTIL_URL:-}
+      # Blank means the default. See "Security settings" in docs/INSTALLATION.md.
+      ONTHESPOT_ALLOWED_HOSTS: ${ONTHESPOT_ALLOWED_HOSTS:-}
+      ONTHESPOT_CORS_ORIGINS: ${ONTHESPOT_CORS_ORIGINS:-}
+      ONTHESPOT_FRAME_ANCESTORS: ${ONTHESPOT_FRAME_ANCESTORS:-}
+      ONTHESPOT_API_TOKEN: ${ONTHESPOT_API_TOKEN:-}
     volumes:
       - "${ONTHESPOT_MUSIC_DIR:-./otsdata/Music}:/root/Music/OnTheSpot"
       - "${ONTHESPOT_VIDEO_DIR:-./otsdata/Videos}:/root/Videos/OnTheSpot"

@@ -37,7 +37,9 @@ from PIL import Image
 
 from .basemodels import QueueItem
 from .constants import HTTP_TIMEOUT, ItemStatus
+from .ffmpeg_args import validate_ffmpeg_args
 from .otsconfig import config
+from .path_guard import UnsafePathError, join_under_root, safe_extension
 from .runtimedata import (
     download_queue,
     download_queue_lock,
@@ -46,6 +48,7 @@ from .runtimedata import (
     progress_hook,
     record_rate_limit,
 )
+from .setting_checks import DEFAULT_M3U_FORMAT, on_one_line, validate_m3u_format
 
 logger = get_logger("utils")
 
@@ -595,6 +598,15 @@ def run_ffmpeg(command: list) -> None:
         subprocess.check_call(command, shell=False)
 
 
+def _user_ffmpeg_args():
+    """Return the user's extra ffmpeg arguments, or none if they are unsafe."""
+    try:
+        return validate_ffmpeg_args(config.get("ffmpeg_args") or [])
+    except ValueError as exc:
+        logger.warning(f"Ignoring unsafe ffmpeg_args setting: {exc}")
+        return []
+
+
 def convert_audio_format(filename, target_file_path, bitrate: int, temp_format, force_bitrate=False):
     """Re-encode or copy *filename* to the target format via ffmpeg.
 
@@ -633,8 +645,7 @@ def convert_audio_format(filename, target_file_path, bitrate: int, temp_format, 
             ]
 
         # Add user defined parameters
-        for param in config.get("ffmpeg_args"):
-            command.append(param)
+        command += _user_ffmpeg_args()
 
         # Add output parameter at last
         command += [target_file_path]
@@ -710,8 +721,7 @@ def convert_video_format(item, output_path, output_format, video_files, item_met
         command += ["-loglevel", "error", "-hide_banner", "-nostats"]
 
     # Add user defined parameters
-    for param in config.get("ffmpeg_args"):
-        command.append(param)
+    command += _user_ffmpeg_args()
 
     command += ["-c", "copy"]
     if output_format == "mp4":
@@ -1013,7 +1023,12 @@ def set_music_thumbnail(filename, metadata, image_data=None):
 
     temp_name = os.path.join(dirname, "~" + file_stem + filetype)
 
-    format = config.get("album_cover_format")
+    try:
+        format = safe_extension(config.get("album_cover_format"))
+    except UnsafePathError as exc:
+        # Skip only the cover, as add_to_m3u_file does: raising would delete the track.
+        logger.error("Skipping album cover: %s", exc)
+        return
     image_path = os.path.join(dirname, f"cover.{format}")
 
     if image_data is not None:
@@ -1153,6 +1168,15 @@ def fix_mp3_metadata(filename):
 # ---------------------------------------------------------------------------
 
 
+def _m3u_format():
+    """Return the M3U file extension, or the default if the setting is not one."""
+    try:
+        return validate_m3u_format(config.get("m3u_format"))
+    except ValueError as exc:
+        logger.warning(f"Using {DEFAULT_M3U_FORMAT} for the M3U file: {exc}")
+        return DEFAULT_M3U_FORMAT
+
+
 def add_to_m3u_file(item, item_metadata):
     """Append *item* to the M3U playlist file for its parent playlist.
 
@@ -1168,9 +1192,15 @@ def add_to_m3u_file(item, item_metadata):
         playlist_owner=sanitize_data(item["playlist_by"]),
     )
 
-    m3u_file += "." + config.get("m3u_format")
+    m3u_file += "." + _m3u_format()
     dl_root = item.get("profile_download_path") or config.get("audio_download_path")
-    m3u_path = os.path.join(dl_root, m3u_file)
+    try:
+        m3u_path = join_under_root(dl_root, m3u_file)
+    except UnsafePathError as exc:
+        # Raising here would send the worker down its cleanup path, which
+        # deletes the track that was just downloaded or found.
+        logger.error("Skipping M3U entry: %s", exc)
+        return
 
     os.makedirs(os.path.dirname(m3u_path), exist_ok=True)
 
@@ -1219,7 +1249,7 @@ def add_to_m3u_file(item, item_metadata):
             ext_length = round(int(item_metadata["length"]) / 1000)
         except Exception:
             ext_length = "-1"
-        m3u_item_header = f"#EXTINF:{ext_length}, {EXTINF}"
+        m3u_item_header = on_one_line(f"#EXTINF:{ext_length}, {EXTINF}").strip()
         m3u_contents = m3u_file.readlines()
         if m3u_item_header not in [line.strip() for line in m3u_contents]:
             # Relative to the M3U file, so the playlist still works when the music folder is mounted elsewhere, as with Docker
@@ -1229,7 +1259,7 @@ def add_to_m3u_file(item, item_metadata):
                     entry_path = os.path.join(".", entry_path)
             except ValueError:
                 entry_path = item["file_path"]
-            entry_path = entry_path.replace(os.sep, "/")
+            entry_path = on_one_line(entry_path.replace(os.sep, "/"))
             with open(m3u_path, "a", encoding="utf-8") as m3u_file:
                 m3u_file.write(f"{m3u_item_header}\n{entry_path}\n")
         else:
