@@ -30,7 +30,11 @@ from .api.registry import (
 from .basemodels import QueueItem
 from .constants import ItemStatus
 from .otsconfig import config
-from .resources.exceptions import DownloadCancelled, TrackUnavailableError
+from .resources.exceptions import (
+    DownloadCancelled,
+    SpotifyAudioKeyRefusedError,
+    TrackUnavailableError,
+)
 from .runtimedata import (
     download_queue,
     download_queue_lock,
@@ -284,6 +288,15 @@ class DownloadWorker:
                     item.item_status = ItemStatus.UNAVAILABLE
                     progress_hook(item, 0, item.item_status)
                     requeue_item(item)
+                    continue
+                except SpotifyAudioKeyRefusedError as exc:
+                    logger.error("Spotify refused the audio key for '%s': %s", item_id, exc)
+                    item.error = (
+                        "Spotify refused the audio key. This is a limit on Spotify's side, "
+                        "not a sign-in or network fault. OnTheSpot will not retry it on its own."
+                    )
+                    item.item_status = ItemStatus.UNAVAILABLE
+                    progress_hook(item, 0, item.item_status)
                     continue
                 except Exception:
                     logger.exception("Download failed for: %s", item_id)
