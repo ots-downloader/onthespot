@@ -293,7 +293,7 @@ class DownloadWorker:
                     logger.error("Spotify refused the audio key for '%s': %s", item_id, exc)
                     item.error = (
                         "Spotify refused the audio key. This is a limit on Spotify's side, "
-                        "not a sign-in or network fault, and a retry cannot help."
+                        "not a sign-in or network fault. OnTheSpot will not retry it on its own."
                     )
                     item.item_status = ItemStatus.UNAVAILABLE
                     progress_hook(item, 0, item.item_status)

@@ -239,7 +239,7 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
               />
             )}
 
-            {counts.Failed > 0 && (
+            {counts.Failed + counts.Unavailable > 0 && (
               <Button
                 variant="ghost"
                 size="sm"
