@@ -89,6 +89,21 @@ class ValidateFfmpegArgsTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertRejected(args)
 
+    def test_control_characters_are_rejected_in_any_argument(self):
+        for char in ("\0", "\n", "\r", "\t", "\x1b", "\x7f", "\x85", "\ud800"):
+            for args in (
+                ["-metadata", f"x=y{char}-y"],
+                ["-c:a", f"aac{char}"],
+                ["-af", f"volume=2{char}"],
+                [f"-vn{char}"],
+            ):
+                with self.subTest(args=args):
+                    self.assertRejected(args)
+
+    def test_non_ascii_metadata_passes(self):
+        args = ["-metadata", "title=Café 東京 🎵"]
+        self.assertEqual(validate_ffmpeg_args(args), args)
+
     def test_bare_tokens_are_rejected(self):
         for args in (["out.mp3"], ["-"], [""], ["-b:a", "320k", "extra"]):
             with self.subTest(args=args):

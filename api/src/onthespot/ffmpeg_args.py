@@ -4,14 +4,17 @@
 the ffmpeg argv. Options such as ``-i``, ``-y`` or ``-filter_script`` and any
 bare token (read as an output file) would let a caller make ffmpeg read or
 write any file, so only known codec and quality options are let through.
+Control characters and lone surrogates are refused in every argument: a NUL or
+a lone surrogate can make subprocess raise before ffmpeg starts.
 """
 
 import re
+import unicodedata
 
 _WORD = re.compile(r"[A-Za-z0-9_.+][A-Za-z0-9_.+-]*")
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
 _RATE = re.compile(r"\d+(\.\d+)?[kKmM]?")
-_METADATA = re.compile(r"[A-Za-z0-9_-]+=.*", re.DOTALL)
+_METADATA = re.compile(r"[A-Za-z0-9_-]+=.*")
 _STREAM_SPEC = re.compile(r"(:[A-Za-z0-9]+)*")
 _DRIVE = re.compile(r"[A-Za-z]:")
 
@@ -59,6 +62,8 @@ def validate_ffmpeg_args(args) -> list[str]:
         raise ValueError("ffmpeg_args must be a list of strings")
 
     for token in args:
+        if any(unicodedata.category(char) in ("Cc", "Cs") for char in token):
+            raise ValueError(f"ffmpeg argument {token!r} has a control character")
         # "-/opt file" reads an option's value from a file, so slashes are
         # refused everywhere, not only where a path is expected.
         if "://" in token or "/" in token or "\\" in token or _DRIVE.match(token):
