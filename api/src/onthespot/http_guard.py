@@ -60,7 +60,7 @@ FRAME_ANCESTORS_ENV = "ONTHESPOT_FRAME_ANCESTORS"
 API_TOKEN_ENV = "ONTHESPOT_API_TOKEN"
 TOKEN_COOKIE = "onthespot_token"  # prefix; the full name ends in _<port>
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
-_TOKEN_REFUSED = "Not signed in. Open OnTheSpot from the OnTheSpot launcher."
+_TOKEN_REFUSED = "Not signed in. Open /auth?t=YOUR-TOKEN at this address once in this browser."
 _OTHER_SITE = frozenset({b"cross-site", b"same-site"})
 _HOME_SUFFIXES = (".local", ".localhost", ".localdomain", ".home.arpa", ".home", ".internal", ".lan")
 _HOST = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]{1,254})(?::(\d{0,5}))?")

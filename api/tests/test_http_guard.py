@@ -643,7 +643,7 @@ class TokenGateTests(unittest.TestCase):
         for path in ("/read", "/sse", "/docs", "/openapi.json", "/", "/missing"):
             response = self.get(path)
             self.assertEqual(response.status_code, 401, path)
-            self.assertIn("launcher", response.text)
+            self.assertIn("/auth?t=", response.text)
         self.assertEqual(self.client.post("/write").status_code, 401)
 
     def test_wrong_cookie_gets_401(self):
