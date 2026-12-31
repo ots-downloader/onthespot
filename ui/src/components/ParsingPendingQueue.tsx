@@ -11,7 +11,7 @@ import {
   Square,
   Trash2
 } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { getServiceInfo } from "../lib/catalogServices";
 import {
   DownloadProfile,
@@ -69,6 +69,14 @@ export const ParsingPendingQueue: React.FC<ParsingPendingQueueProps> = ({
   const [selectedService, setSelectedService] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setSelectedItemIds((prev) => {
+      const staged = new Set(pendingItems.map((item) => item.id));
+      const next = new Set([...prev].filter((id) => staged.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [pendingItems]);
   const [jobFilterId, setJobFilterId] = useState<string | null>(null);
 
 
