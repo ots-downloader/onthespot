@@ -378,7 +378,7 @@ at startup.
 
 | Symptom | Check |
 | --- | --- |
-| Container is unhealthy | `docker compose logs onthespot`; confirm port 6767 is not already in use and the config folder is writable |
+| Container is unhealthy | `docker compose logs onthespot`; confirm port 6767 is not already in use and the config folder is writable; if you set `ONTHESPOT_API_TOKEN`, use only letters, digits, `-` and `_` in it |
 | Permission errors in the data folders | `docker compose logs onthespot` for a "not writable" warning; set `PUID` and `PGID` to the host user that owns the folders |
 | UI opens but requests fail | Use the same origin that served the page; do not configure a separate API URL for production |
 | Spotify worker is not visible | Use **Sign in with Spotify** in Accounts; enter the code at spotify.com/pair on any device |
