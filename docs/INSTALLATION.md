@@ -104,7 +104,13 @@ and most home installs need no setup. You can open the app by:
   `.home.arpa`, `.internal` or `.lan`
 
 The app refuses any other address, and it refuses changes that other websites
-try to make. A normal link to the app still works.
+try to make. A normal link to the app still works. It also stops other websites
+from showing the app inside their own page (see **Dashboards** below).
+
+These checks stop other websites from using the app through your browser.
+They do not stop a person or a device on your network: anyone who can open the
+app has full control of it, unless you set `ONTHESPOT_API_TOKEN`. So do not
+open the app's port to the internet.
 
 | Variable | Default | Use |
 | --- | --- | --- |
