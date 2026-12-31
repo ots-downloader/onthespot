@@ -146,6 +146,17 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertIn(b'exec setpriv --reuid "$PUID" --regid "$PGID" --clear-groups "$@"', entrypoint)
         self.assertIn("*.sh text eol=lf", attributes.splitlines())
 
+    def test_healthcheck_sends_the_token_cookie_the_gate_expects(self):
+        from onthespot.http_guard import API_TOKEN_ENV, token_cookie_name
+
+        dockerfile = (REPOSITORY_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        healthcheck = dockerfile.split("HEALTHCHECK", 1)[1].split("\n\n", 1)[0]
+        scope = {"scheme": "http", "headers": [(b"host", b"127.0.0.1:6767")]}
+
+        self.assertIn("'http://127.0.0.1:6767/system/rate-limit'", healthcheck)
+        self.assertIn(f"os.environ.get('{API_TOKEN_ENV}', '').strip()", healthcheck)
+        self.assertIn(f"'Cookie': '{token_cookie_name(scope)}=' + t", healthcheck)
+
 
 if __name__ == "__main__":
     unittest.main()

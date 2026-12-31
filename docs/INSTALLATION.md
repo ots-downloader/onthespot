@@ -144,7 +144,8 @@ port, only the rule above applies. If the proxy changes the `Host` header, or
 drops a port that is not 80 or 443, the page opens but its buttons fail with
 the notice "Request refused". Then set `ONTHESPOT_CORS_ORIGINS` to the address
 in your browser, such as `https://music.example.com`, with the port if it has
-one.
+one. In nginx, `proxy_set_header Host $host;` drops the port. Write
+`proxy_set_header Host $http_host;` to keep it.
 
 **Dashboards.** By default no other website can show the app inside its own
 page. If you use a dashboard that does this, set `ONTHESPOT_FRAME_ANCESTORS` to
@@ -158,9 +159,7 @@ the app.
 stores a cookie and opens the UI. You may need to do this again after you close
 the browser. Use a long random value with only letters, digits, `-` and `_`.
 When you open that link, the token appears in the container's own output
-(`docker logs`), so keep those logs private. The Docker health check does not
-send the token, so Docker marks the container unhealthy while the token is set.
-The app itself still runs.
+(`docker logs`), so keep those logs private.
 
 **FFmpeg arguments.** The **Custom FFmpeg Arguments** setting (`ffmpeg_args`)
 takes only the options below. You can add a stream name to an option, such as

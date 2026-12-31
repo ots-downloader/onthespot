@@ -81,8 +81,10 @@ EXPOSE 6767 6768
 
 # The image has no curl, so the healthcheck asks the API with Python. It
 # skips any proxy, so HTTP_PROXY in the container cannot send it elsewhere.
+# With ONTHESPOT_API_TOKEN set it sends the token cookie, or the token gate
+# would answer 401 and mark a working container unhealthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD ["/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:6767/system/rate-limit', timeout=4)"]
+    CMD ["/app/.venv/bin/python", "-c", "import os, urllib.request; t = os.environ.get('ONTHESPOT_API_TOKEN', '').strip(); r = urllib.request.Request('http://127.0.0.1:6767/system/rate-limit', headers={'Cookie': 'onthespot_token_6767=' + t} if t else {}); urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=4)"]
 
 # CI passes the release tag, or git describe output for :edge, and the app
 # reads that first. A local build leaves it blank, so the app reads the file

@@ -78,7 +78,7 @@ const NotificationItem: React.FC<{
         <p className="text-sm font-semibold text-fg truncate mb-0.5">
           {notif.title}
         </p>
-        <p className="text-xs text-fg-muted line-clamp-2 leading-relaxed">
+        <p className="text-xs text-fg-muted line-clamp-5 break-words leading-relaxed">
           {notif.message}
         </p>
         {notif.url && (
