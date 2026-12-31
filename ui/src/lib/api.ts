@@ -440,13 +440,11 @@ export async function fetchPendingQueue(): Promise<PendingQueueItem[]> {
 
 
 export async function removePendingItems(pendingIds: string[]): Promise<boolean> {
-  // Promise.all would reject at the first failure, before the other removals finish
-  const results = await Promise.allSettled(
-    pendingIds.map((id) =>
-      request(`/queue/pending/action?lid=${encodeURIComponent(id)}&action=cancel`, { method: "POST" })
-    )
-  );
-  return results.every((result) => result.status === "fulfilled" && result.value.ok);
+  const res = await request("/queue/pending/remove", {
+    method: "POST",
+    body: JSON.stringify({ local_ids: pendingIds.map(Number) }),
+  });
+  return res.ok;
 }
 
 export async function clearAllPending(): Promise<void> {

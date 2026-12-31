@@ -219,7 +219,6 @@ def youtube_music_get_channel_track_ids(_, channel_id):
     ydl_opts = {
         "quiet": True,
         "extract_flat": True,
-        "extractor_args": {"youtube": {"player_client": ["tv"]}},
     }
     ydl_opts.update(youtube_ydl_options())
 

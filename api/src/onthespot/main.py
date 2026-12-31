@@ -55,7 +55,7 @@ from .api.spotify_device_auth import (
 from .api.tidal import tidal_add_account_pt1, tidal_add_account_pt2
 from .api.youtube_music import youtube_music_add_account
 from .basemodels import *
-from .basemodels import IdentifyApplyRequest, IdentifySearchRequest
+from .basemodels import IdentifyApplyRequest, IdentifySearchRequest, PendingRemove
 from .constants import _SEARCH_FILTER_TYPES, _SEARCH_SERVICE_FILTER_KEYS, ItemStatus
 from .downloader import DownloadWorker, RetryWorker
 from .export_locations import (
@@ -746,23 +746,44 @@ async def remove_queue_items(status: str = "Completed"):
 
 
 @app.post("/queue/pending/action")
-async def pending_action(lid: str, action: str):
+async def pending_action(lid: int, action: str):
     """
     Endpoint to perform actions on a specific item in the pending queue.
 
     :param lid: Local ID of the item.
     :param action: Action to perform (e.g., retry, cancel, delete).
     :return: Boolean indicating success or failure of the action.
+    :raises HTTPException: 404 when no staged item has that ID, including when
+        the download worker took the item before it could be removed.
     """
 
     for item in pending.get_items():
-        if isinstance(item, QueueItem) and item.local_id == int(lid):
+        if isinstance(item, QueueItem) and item.local_id == lid:
             match action:
                 case "cancel":
-                    pending.remove(item)
+                    try:
+                        pending.remove(item)
+                    except ValueError:
+                        break
                     return True
                 case _:
                     return False
+    raise HTTPException(status_code=404, detail="No staged item with that id")
+
+
+@app.post("/queue/pending/remove")
+async def remove_pending_items(request: PendingRemove):
+    """
+    Endpoint to remove several staged items in one request.
+
+    :param request: Local IDs of the staged items to remove.
+    :return: How many of those items were still staged and got removed.
+    """
+    local_ids = set(request.local_ids)
+    removed = pending.remove_matching(
+        lambda item: isinstance(item, QueueItem) and item.local_id in local_ids
+    )
+    return {"removed": removed}
 
 
 @app.post("/queue/pending/clear")
@@ -1502,11 +1523,15 @@ async def get_logs():
     data = []
     with open(log_path, "r") as f:
         lines = f.readlines()
-    for line in lines[-100:]:
+    for line in lines:
         main = re.findall(r"(\[*.+\])( -> *.+)", line)
         try:
             message = main[0][1]
         except Exception:
+            if data:
+                # A traceback or a message with a newline continues the entry above.
+                data[-1]["message"] += "\n" + line.rstrip("\n")
+                continue
             data.append(
                 {
                     "id": uuid.uuid4(),
@@ -1536,7 +1561,7 @@ async def get_logs():
                 "message": formatted_message,
             }
         )
-    return data
+    return data[-100:]
 
 
 @app.get("/logs/download")
