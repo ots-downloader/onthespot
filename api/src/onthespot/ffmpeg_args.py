@@ -27,6 +27,11 @@ _SAFE_FILTERS = frozenset(
 )  # fmt: skip
 
 
+def is_control_character(char: str) -> bool:
+    """True for control characters, Unicode line breaks and lone surrogates."""
+    return unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp")
+
+
 def _filter_graph(value: str) -> bool:
     # Quotes, escapes and link labels could hide a second filter, so a graph
     # that needs them is refused rather than parsed.
@@ -62,7 +67,7 @@ def validate_ffmpeg_args(args) -> list[str]:
         raise ValueError("ffmpeg_args must be a list of strings")
 
     for token in args:
-        if any(unicodedata.category(char) in ("Cc", "Cs") for char in token):
+        if any(map(is_control_character, token)):
             raise ValueError(f"ffmpeg argument {token!r} has a control character")
         # "-/opt file" reads an option's value from a file, so slashes are
         # refused everywhere, not only where a path is expected.

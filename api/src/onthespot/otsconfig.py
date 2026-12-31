@@ -12,7 +12,7 @@ from pydantic_core import PydanticUndefined
 
 from .basemodels import AppSettings
 from .credentials import CREDENTIAL_KEYS, CredentialStore
-from .ffmpeg_args import validate_ffmpeg_args
+from .setting_checks import SETTING_CHECKS
 
 logger = logging.getLogger(__name__)
 
@@ -273,12 +273,13 @@ class Config:
                 print(f"can't validate key or no default provided for: {key}, skipping...")
                 return None
 
-        if key == "ffmpeg_args":
+        if key in SETTING_CHECKS:
             try:
-                validate_ffmpeg_args(validated_value)
+                SETTING_CHECKS[key](validated_value)
             except ValueError as exc:
-                validated_value = list(self.__template_data.get("ffmpeg_args", []))
-                message = f"saved ffmpeg_args refused: {exc}. Using the default ffmpeg_args {validated_value!r}."
+                default = field_info.get_default(call_default_factory=True)
+                validated_value = copy.deepcopy(self.__template_data.get(key, default))
+                message = f"saved {key} refused: {exc}. Using the default {key} {validated_value!r}."
                 print(f"WARNING: {message}")
                 if self.__loading:
                     self.load_warnings.append(message)

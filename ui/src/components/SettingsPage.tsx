@@ -484,7 +484,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {[
                   { key: "m3u_path_formatter", label: "M3U Path Formatter", type: "text" },
-                  { key: "m3u_format", label: "M3U Format Flavor", type: "text" },
+                  {
+                    key: "m3u_format",
+                    label: "M3U Format Flavor",
+                    type: "select",
+                    defaultValue: "m3u8",
+                    options: [
+                      { value: "m3u8", label: "M3U8" },
+                      { value: "m3u", label: "M3U" },
+                    ],
+                  },
                   { key: "extinf_separator", label: "EXTINF Separator", type: "text" },
                   { key: "extinf_label", label: "EXTINF Label Pattern", type: "text" },
                 ].map(renderInput)}

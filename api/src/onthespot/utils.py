@@ -48,6 +48,7 @@ from .runtimedata import (
     progress_hook,
     record_rate_limit,
 )
+from .setting_checks import DEFAULT_M3U_FORMAT, on_one_line, validate_m3u_format
 
 logger = get_logger("utils")
 
@@ -1167,6 +1168,15 @@ def fix_mp3_metadata(filename):
 # ---------------------------------------------------------------------------
 
 
+def _m3u_format():
+    """Return the M3U file extension, or the default if the setting is not one."""
+    try:
+        return validate_m3u_format(config.get("m3u_format"))
+    except ValueError as exc:
+        logger.warning(f"Using {DEFAULT_M3U_FORMAT} for the M3U file: {exc}")
+        return DEFAULT_M3U_FORMAT
+
+
 def add_to_m3u_file(item, item_metadata):
     """Append *item* to the M3U playlist file for its parent playlist.
 
@@ -1182,7 +1192,7 @@ def add_to_m3u_file(item, item_metadata):
         playlist_owner=sanitize_data(item["playlist_by"]),
     )
 
-    m3u_file += "." + config.get("m3u_format")
+    m3u_file += "." + _m3u_format()
     dl_root = item.get("profile_download_path") or config.get("audio_download_path")
     try:
         m3u_path = join_under_root(dl_root, m3u_file)
@@ -1239,7 +1249,7 @@ def add_to_m3u_file(item, item_metadata):
             ext_length = round(int(item_metadata["length"]) / 1000)
         except Exception:
             ext_length = "-1"
-        m3u_item_header = f"#EXTINF:{ext_length}, {EXTINF}"
+        m3u_item_header = on_one_line(f"#EXTINF:{ext_length}, {EXTINF}").strip()
         m3u_contents = m3u_file.readlines()
         if m3u_item_header not in [line.strip() for line in m3u_contents]:
             # Relative to the M3U file, so the playlist still works when the music folder is mounted elsewhere, as with Docker
@@ -1249,7 +1259,7 @@ def add_to_m3u_file(item, item_metadata):
                     entry_path = os.path.join(".", entry_path)
             except ValueError:
                 entry_path = item["file_path"]
-            entry_path = entry_path.replace(os.sep, "/")
+            entry_path = on_one_line(entry_path.replace(os.sep, "/"))
             with open(m3u_path, "a", encoding="utf-8") as m3u_file:
                 m3u_file.write(f"{m3u_item_header}\n{entry_path}\n")
         else:

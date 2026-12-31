@@ -65,7 +65,6 @@ from .export_locations import (
     set_playlist_backup_directory,
     write_export_file,
 )
-from .ffmpeg_args import validate_ffmpeg_args
 from .http_guard import install_http_guards
 from .library import (
     export_index,
@@ -93,6 +92,7 @@ from .runtimedata import (
     subscribe_websocket,
     unsubscribe_websocket,
 )
+from .setting_checks import SETTING_CHECKS
 from .statistics import clear_history, export_history, import_history
 from .updater import (
     check_for_updates,
@@ -1020,11 +1020,11 @@ async def update_partial_config(patch_data: dict):
                 detail=f"Invalid value for field '{key}': {exc.errors()}",
             )
 
-        # These go straight onto the ffmpeg command line, so refuse anything
-        # that could name a file, URL or output.
-        if key == "ffmpeg_args":
+        # These reach the ffmpeg command line or a written file, so refuse
+        # anything beyond what the setting is for.
+        if key in SETTING_CHECKS:
             try:
-                validate_ffmpeg_args(validated_value)
+                SETTING_CHECKS[key](validated_value)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
