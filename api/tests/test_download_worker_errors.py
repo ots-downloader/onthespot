@@ -161,7 +161,8 @@ class FirstItemTests(unittest.TestCase):
             self._run_until_settled([item])
 
         self.assertEqual(item.item_status, ItemStatus.UNAVAILABLE)
-        self.assertEqual(item.error, "Spotify refused the audio key.")
+        self.assertTrue(item.error.startswith("Spotify refused the audio key."), item.error)
+        self.assertIn("a retry cannot help", item.error)
         hook.assert_any_call(item, 0, ItemStatus.UNAVAILABLE)
 
         retry_worker = downloader.RetryWorker()

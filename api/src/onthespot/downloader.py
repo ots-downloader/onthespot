@@ -291,10 +291,12 @@ class DownloadWorker:
                     continue
                 except SpotifyAudioKeyRefusedError as exc:
                     logger.error("Spotify refused the audio key for '%s': %s", item_id, exc)
-                    item.error = "Spotify refused the audio key."
+                    item.error = (
+                        "Spotify refused the audio key. This is a limit on Spotify's side, "
+                        "not a sign-in or network fault, and a retry cannot help."
+                    )
                     item.item_status = ItemStatus.UNAVAILABLE
                     progress_hook(item, 0, item.item_status)
-                    requeue_item(item)
                     continue
                 except Exception:
                     logger.exception("Download failed for: %s", item_id)

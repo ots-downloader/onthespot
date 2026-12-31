@@ -105,6 +105,7 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
     Paused: queue.filter((i) => i.item_status === "Paused").length,
     Downloaded: queue.filter((i) => i.item_status === "Downloaded" || i.item_status === "Already Exists").length,
     Failed: queue.filter((i) => i.item_status === "Failed").length,
+    Unavailable: queue.filter((i) => i.item_status === "Unavailable").length,
     Cancelled: queue.filter((i) => i.item_status === "Cancelled").length,
   };
 
@@ -180,7 +181,7 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
     { id: "Waiting", label: "Waiting", count: counts.Waiting },
     { id: "Paused", label: "Paused", count: counts.Paused },
     { id: "Downloaded", label: "Downloaded", count: counts.Downloaded },
-    { id: "Failed", label: "Failed", count: counts.Failed },
+    { id: "Failed", label: "Failed", count: counts.Failed + counts.Unavailable },
     { id: "Cancelled", label: "Cancelled", count: counts.Cancelled },
   ];
 
@@ -745,8 +746,8 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
                       selectedItem.item_status === "Downloaded" ||
                       selectedItem.item_status === "Already Exists";
                     const isFailed =
-                  selectedItem.item_status === "Failed" ||
-                  selectedItem.item_status === "Unavailable";
+                      selectedItem.item_status === "Failed" ||
+                      selectedItem.item_status === "Unavailable";
                     const absoluteIndex = queue.findIndex(
                       (q) => q.local_id === selectedItem.local_id
                     );
