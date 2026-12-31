@@ -33,14 +33,14 @@ def build_app(allowed_hosts, token=None):
     def write():
         return {"ok": True}
 
-    # Stand-ins for the UI pages main.py serves and a GET route that changes state.
+    # Stand-ins for the UI pages main.py serves and a GET route that can start work.
     @app.get("/")
     @app.get("/index.html")
     def page():
         return {"page": True}
 
-    @app.get("/queue/downloads/clear")
-    def clear():
+    @app.get("/updates/check")
+    def updates_check():
         return 0
 
     @app.get("/sse")
@@ -226,7 +226,7 @@ class FetchMetadataTests(unittest.TestCase):
         for site in ("cross-site", "same-site"):
             for base in (IMAGE, NAVIGATE, {}):
                 headers = fetch_meta(site, base)
-                for path in ("/queue/downloads/clear", "/read"):
+                for path in ("/updates/check", "/read"):
                     self.assertEqual(self.status("GET", path, headers), 403, headers)
 
     def test_cross_site_post_refused_even_without_origin(self):
@@ -259,7 +259,7 @@ class FetchMetadataTests(unittest.TestCase):
             for base in (NAVIGATE, IMAGE, {}):
                 headers = fetch_meta(site, base)
                 self.assertEqual(
-                    self.status("GET", "/queue/downloads/clear", headers), 200
+                    self.status("GET", "/updates/check", headers), 200
                 )
                 self.assertEqual(self.status("GET", "/", headers), 200)
             self.assertEqual(self.status("POST", "/write", fetch_meta(site)), 200)
@@ -282,7 +282,7 @@ class FetchMetadataTests(unittest.TestCase):
             client = TestClient(build_app(hosts), base_url="http://127.0.0.1:8765")
             headers = fetch_meta("cross-site", IMAGE)
             self.assertEqual(
-                client.get("/queue/downloads/clear", headers=headers).status_code, 200
+                client.get("/updates/check", headers=headers).status_code, 200
             )
             self.assertEqual(client.post("/write", headers=headers).status_code, 200)
 
@@ -446,7 +446,7 @@ class TokenGateWithHostGuardTests(TokenGateTests):
 
     def test_cross_site_navigation_to_api_route_refused_with_cookie(self):
         headers = fetch_meta("cross-site", NAVIGATE)
-        response = self.get("/queue/downloads/clear", TOKEN, headers=headers)
+        response = self.get("/updates/check", TOKEN, headers=headers)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.get("/", TOKEN, headers=headers).status_code, 200)
 

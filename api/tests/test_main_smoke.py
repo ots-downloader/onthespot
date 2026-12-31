@@ -12,7 +12,7 @@ from onthespot.playlist_automation import (  # noqa: E402
     PlaylistAutomationError,
     normalize_playlist_redirect_uri,
 )
-from onthespot.runtimedata import get_logger, pending
+from onthespot.runtimedata import download_queue, get_logger, pending
 
 
 class ApiSmokeTests(unittest.TestCase):
@@ -155,6 +155,44 @@ class ApiSmokeTests(unittest.TestCase):
             item_status=ItemStatus.WAITING,
             download_profile=DownloadProfile(id="p1", name="test", format="mp3", bitrate=128),
         )
+
+    def _queue_download(self, local_id, status):
+        self.addCleanup(download_queue.clear)
+        self.addCleanup(pending.replace_items, [])
+        item = self._staged_item(local_id)
+        item.item_status = status
+        download_queue[local_id] = item
+
+    def test_clear_downloads_is_a_post_with_a_status_filter(self):
+        self._queue_download(1, ItemStatus.DOWNLOADED)
+        self._queue_download(2, ItemStatus.FAILED)
+
+        response = self.client.post("/queue/downloads/clear?status=Failed")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), 1)
+        self.assertEqual(list(download_queue), [1])
+
+    def test_retry_failed_is_a_post(self):
+        self._queue_download(1, ItemStatus.FAILED)
+
+        response = self.client.post("/queue/downloads/retryfailed")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"success": True, "count": 1})
+        self.assertEqual([item.local_id for item in pending.get_items()], [1])
+
+    def test_get_does_not_clear_or_retry_downloads(self):
+        """GET answers 405, or 404 when a built UI is mounted at "/" and takes the path."""
+        self._queue_download(1, ItemStatus.FAILED)
+        api_only = [route for route in app.router.routes if getattr(route, "name", "") != "web-ui"]
+        for path in ("/queue/downloads/clear?status=all", "/queue/downloads/retryfailed"):
+            with self.subTest(path=path):
+                self.assertIn(self.client.get(path).status_code, (404, 405))
+                with patch.object(app.router, "routes", api_only):
+                    self.assertEqual(self.client.get(path).status_code, 405)
+                self.assertEqual(list(download_queue), [1])
+                self.assertEqual(pending.get_items(), [])
 
     def test_cancel_removes_a_staged_item(self):
         self.addCleanup(pending.replace_items, [])

@@ -717,7 +717,7 @@ async def verify_download_queue(request: QueueVerify):
     }
 
 
-@app.get("/queue/downloads/clear")
+@app.post("/queue/downloads/clear")
 async def remove_queue_items(status: str = "Completed"):
     """
     Endpoint to clear items from the download queue based on their status.
@@ -905,7 +905,7 @@ async def identify_apply(request: IdentifyApplyRequest):
         raise HTTPException(status_code=500, detail="Manual iTunes apply failed") from exc
 
 
-@app.get("/queue/downloads/retryfailed")
+@app.post("/queue/downloads/retryfailed")
 async def retry_failed_items():
     """
     Endpoint to retry all failed or cancelled items in the download queue.

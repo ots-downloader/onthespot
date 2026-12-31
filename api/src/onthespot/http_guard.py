@@ -7,7 +7,7 @@ keep working unchanged.  An Origin passes only if it is in the CORS list or name
 an allowed host on the same host:port as the request's own Host header.
 With the same switch, a request whose Sec-Fetch-Site says another site started
 it is refused too, since a plain cross-site GET (an image tag, a link) carries
-no Origin and some GET routes change state.  Only a top-level page load of the
+no Origin.  Only a top-level page load of the
 UI ("/", "/index.html") or "/auth" may come from another site, so a link to the
 app still opens it.  No Sec-Fetch-Site header (curl, old browsers) passes.
 

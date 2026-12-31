@@ -234,17 +234,17 @@ export async function executeQueueBatchAction(
 }
 
 export async function clearCompletedDownloads(): Promise<void> {
-  const res = await request("/queue/downloads/clear?status=Downloaded");
+  const res = await request("/queue/downloads/clear?status=Downloaded", { method: "POST" });
   if (!res.ok) throw new Error("Failed to clear completed downloads");
 }
 
 export async function clearFailedDownloads(): Promise<void> {
-  const res = await request("/queue/downloads/clear?status=Failed");
+  const res = await request("/queue/downloads/clear?status=Failed", { method: "POST" });
   if (!res.ok) throw new Error("Failed to clear failed downloads");
 }
 
 export async function retryFailedDownloads(): Promise<void> {
-  const res = await request("/queue/downloads/retryfailed");
+  const res = await request("/queue/downloads/retryfailed", { method: "POST" });
   if (!res.ok) throw new Error("Failed to retry failed downloads");
 }
 
