@@ -5,7 +5,7 @@ IP address, ``localhost``, a name with no dot (``nas``, a Docker service name)
 or a name under a suffix kept for private networks (see _HOME_SUFFIXES).  A DNS
 rebinding page must send a public DNS name that its owner controls as the Host,
 and none of those forms can be one.  ONTHESPOT_ALLOWED_HOSTS adds more names, as
-a comma-separated list without ports; ``*.example.com`` covers every name that
+a list without ports, split on commas or spaces; ``*.example.com`` covers every name that
 ends in ``.example.com``, and ``*`` turns the Host check off.
 
 A request with an Origin header, whatever its method, passes only if the Origin
@@ -73,6 +73,11 @@ def token_cookie_name(scope: Scope) -> str:
     except ValueError:
         port = None
     return f"{TOKEN_COOKIE}_{port or _DEFAULT_PORTS.get(scope.get('scheme'), 0)}"
+
+
+def env_list(name: str) -> list[str]:
+    """Return the entries of a comma- or space-separated environment variable."""
+    return os.environ.get(name, "").replace(",", " ").split()
 
 
 def _split_host(value: str) -> tuple[str, int | None] | None:
@@ -295,7 +300,6 @@ def install_http_guards(app, cors_origins: Iterable[str]) -> None:
     if token:
         app.add_middleware(TokenGateMiddleware, token=token)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=cors_origins)
-    raw = os.environ.get(ALLOWED_HOSTS_ENV, "")
-    hosts = [host.strip().lower() for host in raw.split(",")]
+    hosts = [host.lower() for host in env_list(ALLOWED_HOSTS_ENV)]
     if "*" not in hosts:
         app.add_middleware(HostCheckMiddleware, allowed_hosts=hosts)

@@ -107,8 +107,8 @@ try to make. A normal link to the app still works.
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas, without `https://` or ports; `*.example.com` allows every name that ends in `.example.com` |
-| `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas, such as `https://music.example.com`; `*` does not work here |
+| `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas or spaces, without `https://` or ports; `*.example.com` allows every name that ends in `.example.com` |
+| `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas or spaces, such as `https://music.example.com`; `*` does not work here |
 | `ONTHESPOT_API_TOKEN` | not set | a secret that each browser must give once before it can use the app |
 
 `compose.yml` does not pass these on from `.env`. Add the ones you need under
@@ -275,7 +275,23 @@ to the current user's Music and Videos folders. On Linux, settings default to
 
 ## Frontend development
 
-Run the backend command above, then start Vite in a second terminal:
+The app refuses requests from other web addresses, and Vite serves the UI on its
+own port. So set `ONTHESPOT_CORS_ORIGINS` to Vite's address in the terminal
+where you run the backend command above:
+
+```bash
+export ONTHESPOT_CORS_ORIGINS=http://localhost:3000
+```
+
+In PowerShell, use `$env:ONTHESPOT_CORS_ORIGINS = "http://localhost:3000"`.
+
+Tell the UI where the API is, in a file named `ui/.env.local`:
+
+```dotenv
+VITE_API_URL=http://localhost:6767
+```
+
+Then start Vite in a second terminal:
 
 ```bash
 cd ui
@@ -283,7 +299,8 @@ npm ci
 npm run dev
 ```
 
-The development UI opens on port `3000` and talks to the API on port `6767`.
+Open `http://localhost:3000`. If you use another address, such as
+`http://127.0.0.1:3000`, put that one in `ONTHESPOT_CORS_ORIGINS`.
 The production Docker image does not run Vite and does not require a separate
 frontend port.
 

@@ -13,7 +13,9 @@ from onthespot.http_guard import (
     _MAX_LOGGED_HOSTS,
     ALLOWED_HOSTS_ENV,
     API_TOKEN_ENV,
+    CORS_ORIGINS_ENV,
     TOKEN_COOKIE,
+    env_list,
     install_http_guards,
     token_cookie_name,
 )
@@ -74,6 +76,20 @@ def build_app(allowed_hosts, token=None):
     with patch.dict("os.environ", env, clear=True):
         install_http_guards(app, CORS_ORIGINS)
     return app
+
+
+class EnvListTests(unittest.TestCase):
+    def test_entries_are_split_on_commas_and_spaces(self):
+        for value, entries in (
+            ("", []),
+            (" , ", []),
+            ("http://localhost:3000", ["http://localhost:3000"]),
+            (" http://a:1 , http://b,http://c http://d", ["http://a:1", "http://b", "http://c", "http://d"]),
+        ):
+            with patch.dict("os.environ", {CORS_ORIGINS_ENV: value}):
+                self.assertEqual(env_list(CORS_ORIGINS_ENV), entries, value)
+        with patch.dict("os.environ", clear=True):
+            self.assertEqual(env_list(CORS_ORIGINS_ENV), [])
 
 
 class DefaultHostTests(unittest.TestCase):

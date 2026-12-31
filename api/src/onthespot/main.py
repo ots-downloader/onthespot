@@ -65,7 +65,7 @@ from .export_locations import (
     set_playlist_backup_directory,
     write_export_file,
 )
-from .http_guard import install_http_guards
+from .http_guard import CORS_ORIGINS_ENV, env_list, install_http_guards
 from .library import (
     export_index,
     import_index,
@@ -381,14 +381,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Production requests are same-origin because FastAPI serves the UI. Vite's
-# local development origins remain enabled, and operators can add explicit
-# cross-origin frontends with a comma-separated ONTHESPOT_CORS_ORIGINS value.
-cors_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
-cors_origins.extend(
-    origin.strip() for origin in os.environ.get("ONTHESPOT_CORS_ORIGINS", "").split(",") if origin.strip()
-)
-cors_origins = list(dict.fromkeys(cors_origins))
+# Requests are same-origin because FastAPI serves the UI, so no other origin is
+# allowed by default. ONTHESPOT_CORS_ORIGINS adds some, such as Vite's dev server.
+cors_origins = env_list(CORS_ORIGINS_ENV)
 
 # Register correct MIME types for frontend files
 mimetypes.add_type("application/javascript", ".js")

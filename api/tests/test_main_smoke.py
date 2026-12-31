@@ -453,21 +453,18 @@ class ApiSmokeTests(unittest.TestCase):
                 "http://192.168.1.3:6767/playlist-automation/callback"
             )
 
-    def test_cors_allows_local_vite_but_not_arbitrary_origins(self):
-        headers = {
-            "Access-Control-Request-Method": "GET",
-            "Origin": "http://localhost:3000",
-        }
-        allowed = self.client.options("/profiles", headers=headers)
-        self.assertEqual(allowed.status_code, 200)
-        self.assertEqual(
-            allowed.headers.get("access-control-allow-origin"),
+    def test_no_other_origin_is_allowed_by_default(self):
+        for origin in (
             "http://localhost:3000",
-        )
-
-        headers["Origin"] = "https://untrusted.example"
-        blocked = self.client.options("/profiles", headers=headers)
-        self.assertNotIn("access-control-allow-origin", blocked.headers)
+            "http://127.0.0.1:3000",
+            "https://untrusted.example",
+        ):
+            headers = {"Access-Control-Request-Method": "GET", "Origin": origin}
+            for method in ("OPTIONS", "GET"):
+                with self.subTest(origin=origin, method=method):
+                    response = self.client.request(method, "/profiles", headers=headers)
+                    self.assertEqual(response.status_code, 403)
+                    self.assertNotIn("access-control-allow-origin", response.headers)
 
 
 if __name__ == "__main__":

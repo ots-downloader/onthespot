@@ -9,6 +9,8 @@ npm run lint    # type check + colour check
 npm run build   # production build into dist/
 ```
 
+The dev server needs two settings to reach the API: see [Frontend development](../docs/INSTALLATION.md#frontend-development).
+
 ## Theming
 
 Every colour is defined once, in `src/index.css`, as a role: `surface`, `fg`, `line`, `accent`, `danger` and so on. Each role has a light value and, where it differs, a dark value. Tailwind turns each role into utilities, so markup says what a colour is for, not which colour it is:
