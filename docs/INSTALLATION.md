@@ -114,49 +114,53 @@ open the app's port to the internet.
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas or spaces, without `https://` or ports; `*.example.com` allows every name that ends in `.example.com` |
-| `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas or spaces, such as `https://music.example.com`; `*` does not work here |
+| `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas or spaces; `*.example.com` allows every name that ends in `.example.com`; the app ignores `https://` and a port |
+| `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas or spaces, such as `https://music.example.com`; only `http://` and `https://` addresses work, and `*` does not |
 | `ONTHESPOT_FRAME_ANCESTORS` | not set | full web addresses of dashboards that may show the app inside their own page, separated by commas or spaces |
 | `ONTHESPOT_API_TOKEN` | not set | a secret that each browser must give once before it can use the app |
 
-`compose.yml` does not pass these on from `.env`. Add the ones you need under
-`environment:` for the `onthespot` service, for example:
+Put the ones you need in the `.env` file next to `compose.yml`, for example:
 
-```yaml
-    environment:
-      ONTHESPOT_ALLOWED_HOSTS: "music.example.com"
+```dotenv
+ONTHESPOT_ALLOWED_HOSTS=music.example.com
 ```
 
-Then run `docker compose up -d`.
+Then run `docker compose up -d`. A blank value is the same as no value. If the
+app cannot use an entry in the first three, it skips the entry and writes a
+warning to the log.
 
 **Domain or Tailscale name.** If you open the app by a public name, such as
 `music.example.com` or `nas.your-tailnet.ts.net`, add that name to
 `ONTHESPOT_ALLOWED_HOSTS`. Do the same for a router name that is not in the
 list above, such as `nas.fritz.box`. Without it the page shows "OnTheSpot does
-not accept the address" and the name to add. To turn off the address check, set
-`ONTHESPOT_ALLOWED_HOSTS` to `*`. The check on other websites stays on.
+not accept the address" and the name to add.
+
+The value `*` turns the address check off. That removes the protection against a
+hostile website that points its own name at the app, so use `*` only for a short
+test. The check on other websites stays on.
 
 **Reverse proxy.** If the proxy passes on the original `Host` header with its
 port, only the rule above applies. If the proxy changes the `Host` header, or
 drops a port that is not 80 or 443, the page opens but its buttons fail with
 the notice "Request refused". Then set `ONTHESPOT_CORS_ORIGINS` to the address
 in your browser, such as `https://music.example.com`, with the port if it has
-one and no slash at the end.
+one.
 
 **Dashboards.** By default no other website can show the app inside its own
 page. If you use a dashboard that does this, set `ONTHESPOT_FRAME_ANCESTORS` to
 the dashboard's address, such as `https://dash.example.com` or
-`http://nas:3000`, with no slash at the end. The app skips an entry in any other
-form and writes a warning to the log. If the dashboard uses `https`, the app
-must use it too. If you also set a token, the dashboard must have the same host
-or domain name as the app.
+`http://nas:3000`. If the dashboard uses `https`, the app must use it too. If
+you also set a token, the dashboard must have the same host or domain name as
+the app.
 
 **Token.** With `ONTHESPOT_API_TOKEN` set, open
 `http://SERVER-IP:6767/auth?t=YOUR-TOKEN` once in each browser. The app then
 stores a cookie and opens the UI. You may need to do this again after you close
 the browser. Use a long random value with only letters, digits, `-` and `_`.
-The Docker health check does not send the token, so Docker marks the container
-unhealthy while the token is set. The app itself still runs.
+When you open that link, the token appears in the container's own output
+(`docker logs`), so keep those logs private. The Docker health check does not
+send the token, so Docker marks the container unhealthy while the token is set.
+The app itself still runs.
 
 **FFmpeg arguments.** The **Custom FFmpeg Arguments** setting (`ffmpeg_args`)
 takes only the options below. You can add a stream name to an option, such as
@@ -317,6 +321,8 @@ npm run dev
 
 Open `http://localhost:3000`. If you use another address, such as
 `http://127.0.0.1:3000`, put that one in `ONTHESPOT_CORS_ORIGINS`.
+The **Download File** button in the queue does not work in this setup, because
+the UI and the API have different addresses.
 The production Docker image does not run Vite and does not require a separate
 frontend port.
 

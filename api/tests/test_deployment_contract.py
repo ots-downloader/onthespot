@@ -31,6 +31,18 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertIn("pull_policy: build", compose_build)
         self.assertIn("ONTHESPOT_VERSION: ${ONTHESPOT_VERSION:-}", compose_build)
 
+    def test_compose_passes_the_security_settings_blank_by_default(self):
+        compose = yaml.safe_load((REPOSITORY_ROOT / "compose.yml").read_text(encoding="utf-8"))
+        environment = compose["services"]["onthespot"]["environment"]
+
+        for name in (
+            "ONTHESPOT_ALLOWED_HOSTS",
+            "ONTHESPOT_CORS_ORIGINS",
+            "ONTHESPOT_FRAME_ANCESTORS",
+            "ONTHESPOT_API_TOKEN",
+        ):
+            self.assertEqual(environment[name], f"${{{name}:-}}")
+
     def test_compose_build_matches_compose_apart_from_the_build(self):
         # compose.build.yml is used on its own, so it must keep every other
         # setting in compose.yml.
