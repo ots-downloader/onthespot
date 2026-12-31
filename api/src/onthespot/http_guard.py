@@ -402,7 +402,7 @@ def install_http_guards(app, cors_origins: Iterable[str]) -> None:
     too.  Then the Host check sees each request before anything else, then the
     Origin check, then the token gate, ahead of CORS and the routes.
     """
-    token = os.environ.get(API_TOKEN_ENV, "")
+    token = os.environ.get(API_TOKEN_ENV, "").strip()
     if token:
         app.add_middleware(TokenGateMiddleware, token=token)
     ancestors = env_origins(FRAME_ANCESTORS_ENV)

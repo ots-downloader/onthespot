@@ -615,8 +615,8 @@ class FrameHeaderTests(unittest.TestCase):
 
 
 class TokenGateOffTests(unittest.TestCase):
-    def test_unset_or_empty_token_installs_no_gate(self):
-        for token in (None, ""):
+    def test_unset_empty_or_blank_token_installs_no_gate(self):
+        for token in (None, "", " ", "\t"):
             client = TestClient(build_app(None, token))
             self.assertEqual(client.get("/read").status_code, 200)
             self.assertEqual(client.post("/write").status_code, 200)
