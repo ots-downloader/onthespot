@@ -14,6 +14,8 @@ import unicodedata
 _WORD = re.compile(r"[A-Za-z0-9_.+][A-Za-z0-9_.+-]*")
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
 _RATE = re.compile(r"\d+(\.\d+)?[kKmM]?")
+_TIME = re.compile(r"([0-9]+:)?[0-5]?[0-9]:[0-5]?[0-9](\.[0-9]+)?|[0-9]+(\.[0-9]+)?(s|ms|us)?")
+_STRICT = re.compile(r"-?[0-9]+|very|strict|normal|unofficial|experimental")
 _METADATA = re.compile(r"[A-Za-z0-9_-]+=.*")
 _STREAM_SPEC = re.compile(r"(:[A-Za-z0-9]+)*")
 _DRIVE = re.compile(r"[A-Za-z]:")
@@ -47,14 +49,16 @@ _OPTIONS = {
     **dict.fromkeys(("b", "ab", "maxrate", "minrate", "bufsize"), _RATE.fullmatch),
     **dict.fromkeys(
         ("q", "qscale", "aq", "ar", "ac", "compression_level", "cutoff", "id3v2_version", "write_id3v1",
-         "write_xing", "threads", "map_metadata"),
+         "write_xing", "threads", "map_metadata", "crf"),
         _NUMBER.fullmatch,
     ),
     **dict.fromkeys(
         ("vbr", "sample_fmt", "channel_layout", "ch_layout", "profile", "application", "frame_duration",
-         "movflags", "loglevel", "v"),
+         "movflags", "loglevel", "v", "preset", "tune"),
         _WORD.fullmatch,
     ),
+    "strict": _STRICT.fullmatch,
+    **dict.fromkeys(("ss", "t", "to"), _TIME.fullmatch),
     "metadata": _METADATA.fullmatch,
     **dict.fromkeys(("af", "filter"), _filter_graph),
     **dict.fromkeys(("vn", "an", "sn", "dn", "hide_banner", "nostats"), None),

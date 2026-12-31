@@ -168,17 +168,27 @@ takes only the options below. You can add a stream name to an option, such as
 
 | Kind | Options |
 | --- | --- |
-| Codec | `-c`, `-codec`, `-acodec`, `-profile`, `-application`, `-frame_duration`, `-vbr` |
-| Bitrate and quality | `-b`, `-ab`, `-maxrate`, `-minrate`, `-bufsize`, `-q`, `-qscale`, `-aq`, `-compression_level`, `-cutoff` |
+| Codec | `-c`, `-codec`, `-acodec`, `-profile`, `-preset`, `-tune`, `-strict`, `-application`, `-frame_duration`, `-vbr` |
+| Bitrate and quality | `-b`, `-ab`, `-maxrate`, `-minrate`, `-bufsize`, `-q`, `-qscale`, `-aq`, `-crf`, `-compression_level`, `-cutoff` |
 | Sound format | `-ar`, `-ac`, `-sample_fmt`, `-channel_layout`, `-ch_layout` |
 | Tags and container | `-metadata`, `-map_metadata`, `-id3v2_version`, `-write_id3v1`, `-write_xing`, `-movflags` |
 | Filters | `-af`, `-filter` |
+| Trim | `-ss`, `-t`, `-to` |
 | Other | `-threads`, `-loglevel`, `-v`, `-vn`, `-an`, `-sn`, `-dn`, `-hide_banner`, `-nostats` |
 
 `-af` and `-filter` take only these filters: `acompressor`, `afade`, `aformat`,
 `alimiter`, `apad`, `aresample`, `atempo`, `atrim`, `bass`, `dynaudnorm`,
 `equalizer`, `highpass`, `loudnorm`, `lowpass`, `pan`, `silenceremove`,
 `treble`, `volume`. Filter values cannot contain quotes or square brackets.
+
+`-ss`, `-t` and `-to` take a time, such as `5`, `1:30` or `200ms`. They cut every
+file the app converts, and the part they cut off is not kept. A track shorter
+than the `-ss` time becomes an empty file. The `-to` time must be later than the
+`-ss` time.
+
+The app does not re-encode video, so `-crf`, `-preset` and `-tune` do not change
+video files. `-preset` stops every conversion if your FFmpeg has no encoder that
+takes it.
 
 No argument can contain a slash, a backslash or a control character. If a saved
 value is not allowed, the app uses the default and writes a warning to the log.

@@ -42,6 +42,47 @@ class ValidateFfmpegArgsTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(validate_ffmpeg_args(args), args)
 
+    def test_encoder_and_trim_options_take_only_plain_values(self):
+        for option, values in {
+            "-strict": ("-2", "experimental"),
+            "-preset": ("slow", "p4", "8"),
+            "-tune": ("film",),
+            "-crf": ("18", "22.5"),
+            "-ss": ("5", "0.2", "1:30", "00:01:30.5", "200ms"),
+            "-t": ("30", "2s"),
+            "-to": ("12:03:45", "200000us"),
+            "-profile:a": ("aac_low",),
+            "-profile:v": ("high",),
+        }.items():
+            for value in values:
+                with self.subTest(option=option, value=value):
+                    self.assertEqual(validate_ffmpeg_args([option, value]), [option, value])
+            for value in (
+                "/etc/passwd",
+                "../x",
+                "a\\b",
+                "C:x",
+                "http://host",
+                "file:x",
+                "pipe:1",
+                "-y",
+                "",
+                "1\n",
+            ):
+                with self.subTest(option=option, value=value):
+                    self.assertRejected([option, value])
+            with self.subTest(option=option, value=None):
+                self.assertRejected([option])
+
+    def test_strict_refuses_an_unknown_level(self):
+        self.assertRejected(["-strict", "foo"])
+
+    def test_trim_options_refuse_anything_but_a_time(self):
+        for option in ("-ss", "-t", "-to"):
+            for value in ("x", "-5", "1:2:3:4", "1:", ":30", "5m", "1:30ms", "5,6", "90:00", "0:90", "1:003", "٣"):
+                with self.subTest(option=option, value=value):
+                    self.assertRejected([option, value])
+
     def assertRejected(self, args):
         with self.assertRaises(ValueError, msg=repr(args)):
             validate_ffmpeg_args(args)
@@ -73,6 +114,14 @@ class ValidateFfmpegArgsTests(unittest.TestCase):
             "-sdp_file",
             "-init_hw_device",
             "-stats_enc_pre",
+            "-filter_hw_device",
+            "-pre",
+            "-fpre",
+            "-apre",
+            "-vpre",
+            "-spre",
+            "-stats",
+            "-x264-params",
         ):
             with self.subTest(option=option):
                 self.assertRejected([option, "x"])
@@ -224,6 +273,11 @@ class CommandLineTests(unittest.TestCase):
     def test_safe_args_reach_the_command_line(self):
         command = self._command(["-q:a", "0"])
         self.assertEqual(command[-3:], ["-q:a", "0", str(TEST_ROOT / "out.mp3")])
+
+    def test_trim_args_land_between_the_input_and_the_output(self):
+        command = self._command(["-ss", "5", "-t", "30"])
+        self.assertEqual(command[-5:], ["-ss", "5", "-t", "30", str(TEST_ROOT / "out.mp3")])
+        self.assertLess(command.index("-i"), command.index("-ss"))
 
     def test_unsafe_args_are_dropped(self):
         with self.assertLogs(utils.logger, level="WARNING"):
