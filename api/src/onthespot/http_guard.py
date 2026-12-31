@@ -1,4 +1,4 @@
-"""Host and Origin checks against DNS rebinding and cross-site requests, and a token gate.
+"""Host, Origin and framing rules against other websites, and a token gate.
 
 The Host and Origin checks are always on.  A Host header passes if it holds an
 IP address, ``localhost``, a name with no dot (``nas``, a Docker service name)
@@ -14,9 +14,15 @@ list (ONTHESPOT_CORS_ORIGINS).  A request without one is refused if its
 Sec-Fetch-Site says another site started it, since a plain cross-site GET (an
 image tag, a link) carries no Origin.  Only a top-level page load of the UI
 ("/", "/index.html") or "/auth" may come from another site, so a link to the app
-still opens it.  A request with neither header passes: curl, scripts, and a
+still opens it (or, with ONTHESPOT_FRAME_ANCESTORS set, shows it in an iframe).
+A request with neither header passes: curl, scripts, and a
 cross-site GET to a plain-http LAN address, where browsers leave out
 Sec-Fetch-Site.  So a GET route must not change state.
+
+Every response also tells the browser who may show the app in a frame: only the
+app itself, plus the origins in ONTHESPOT_FRAME_ANCESTORS.  Starlette's own plain
+"Internal Server Error" for an unhandled exception is made outside all
+middleware and goes without.
 
 The token gate switches on only when ONTHESPOT_API_TOKEN is set and non-empty.
 The desktop launcher sets it to a fresh random URL-safe token on each start.
@@ -30,13 +36,13 @@ The gate is aimed at other sites and at local users who cannot do that.
 import os
 import re
 import secrets
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from ipaddress import ip_address
 from urllib.parse import parse_qs, urlsplit
 
 from starlette.requests import cookie_parser
 from starlette.responses import PlainTextResponse, RedirectResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .runtimedata import get_logger
 
@@ -44,6 +50,7 @@ logger = get_logger("http_guard")
 
 ALLOWED_HOSTS_ENV = "ONTHESPOT_ALLOWED_HOSTS"
 CORS_ORIGINS_ENV = "ONTHESPOT_CORS_ORIGINS"
+FRAME_ANCESTORS_ENV = "ONTHESPOT_FRAME_ANCESTORS"
 API_TOKEN_ENV = "ONTHESPOT_API_TOKEN"
 TOKEN_COOKIE = "onthespot_token"  # prefix; the full name ends in _<port>
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
@@ -115,6 +122,27 @@ def _split_origin(origin: str) -> tuple[str, str, int | None] | None:
     return (parts.scheme, *host)
 
 
+def _join_origin(scheme: str, name: str, port: int | None) -> str:
+    """Return ``scheme://name[:port]``."""
+    return f"{scheme}://{name}" + (f":{port}" if port else "")
+
+
+def _frame_ancestors() -> list[str]:
+    """Return the valid origins in ONTHESPOT_FRAME_ANCESTORS and log the others.
+
+    An entry must be exactly ``scheme://host[:port]``.  It goes into a response
+    header, so anything more could add a rule of its own.
+    """
+    origins = []
+    for entry in env_list(FRAME_ANCESTORS_ENV):
+        parts = _split_origin(entry)
+        if parts and _join_origin(*parts) == entry.lower():
+            origins.append(entry.lower())
+        else:
+            logger.warning(f"{FRAME_ANCESTORS_ENV}: ignoring {entry!r}, use the form https://name:port")
+    return origins
+
+
 def _is_private_name(name: str) -> bool:
     """True for a host that cannot be a public DNS name (see the module docstring)."""
     if "." not in name or name.startswith("[") or name.endswith(_HOME_SUFFIXES):
@@ -174,9 +202,10 @@ class OriginCheckMiddleware:
     streaming responses such as SSE are never buffered or wrapped.
     """
 
-    def __init__(self, app: ASGIApp, allowed_origins: Iterable[str]) -> None:
+    def __init__(self, app: ASGIApp, allowed_origins: Iterable[str], framed: bool = False) -> None:
         self.app = app
         self.allowed_origins = frozenset(allowed_origins)
+        self.page_dests = (b"document", b"iframe") if framed else (b"document",)
 
     def _origin_allowed(self, origin: str, scope: Scope) -> bool:
         """Pass CORS-listed origins, else only the request's own host and port.
@@ -199,16 +228,17 @@ class OriginCheckMiddleware:
         sent = _split_origin(origin)
         if sent is None:
             return message
-        scheme, name, port = sent
-        address = f"{scheme}://{name}" + (f":{port}" if port else "")
         return (
-            f"{message} Set {CORS_ORIGINS_ENV}={address} "
+            f"{message} Set {CORS_ORIGINS_ENV}={_join_origin(*sent)} "
             "if OnTheSpot runs behind a reverse proxy."
         )
 
-    @staticmethod
-    def _other_site_refused(scope: Scope) -> bool:
-        """Refuse an http request another site started, unless it opens a UI page."""
+    def _other_site_refused(self, scope: Scope) -> bool:
+        """Refuse an http request another site started, unless it opens a UI page.
+
+        With frame origins set, a page may also open in an iframe: the browser
+        then applies the frame-ancestors header to decide which sites may do so.
+        """
         headers = dict(scope["headers"])
         if headers.get(b"sec-fetch-site") not in _OTHER_SITE:
             return False
@@ -216,7 +246,7 @@ class OriginCheckMiddleware:
             scope["method"] == "GET"
             and scope["path"] in _PAGES
             and headers.get(b"sec-fetch-mode") == b"navigate"
-            and headers.get(b"sec-fetch-dest") == b"document"
+            and headers.get(b"sec-fetch-dest") in self.page_dests
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -236,6 +266,29 @@ class OriginCheckMiddleware:
             await send({"type": "websocket.close", "code": 1008})
         else:
             await PlainTextResponse(refusal, status_code=403)(scope, receive, send)
+
+
+class FrameHeadersMiddleware:
+    """Add the headers that say which sites may show the app in a frame.
+
+    X-Frame-Options cannot name other origins, so it is sent only without any.
+    Pure ASGI for the same reason as OriginCheckMiddleware.
+    """
+
+    def __init__(self, app: ASGIApp, ancestors: Collection[str]) -> None:
+        self.app = app
+        policy = " ".join(["frame-ancestors 'self'", *ancestors])
+        self.headers = [(b"content-security-policy", policy.encode())]
+        if not ancestors:
+            self.headers.append((b"x-frame-options", b"SAMEORIGIN"))
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", ()), *self.headers]}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers if scope["type"] == "http" else send)
 
 
 class TokenGateMiddleware:
@@ -290,16 +343,19 @@ class TokenGateMiddleware:
 
 
 def install_http_guards(app, cors_origins: Iterable[str]) -> None:
-    """Add the Host check, the Origin check and the opt-in token gate.
+    """Add the frame headers, the Host and Origin checks and the opt-in token gate.
 
     Call after every other ``add_middleware``: Starlette runs the last-added
-    middleware first, so the Host check sees each request before anything else,
-    then the Origin check, then the token gate, ahead of CORS and the routes.
+    middleware first.  The frame headers are outermost, so refusals carry them
+    too.  Then the Host check sees each request before anything else, then the
+    Origin check, then the token gate, ahead of CORS and the routes.
     """
     token = os.environ.get(API_TOKEN_ENV, "")
     if token:
         app.add_middleware(TokenGateMiddleware, token=token)
-    app.add_middleware(OriginCheckMiddleware, allowed_origins=cors_origins)
+    ancestors = _frame_ancestors()
+    app.add_middleware(OriginCheckMiddleware, allowed_origins=cors_origins, framed=bool(ancestors))
     hosts = [host.lower() for host in env_list(ALLOWED_HOSTS_ENV)]
     if "*" not in hosts:
         app.add_middleware(HostCheckMiddleware, allowed_hosts=hosts)
+    app.add_middleware(FrameHeadersMiddleware, ancestors=ancestors)

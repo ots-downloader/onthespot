@@ -109,6 +109,7 @@ try to make. A normal link to the app still works.
 | --- | --- | --- |
 | `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas or spaces, without `https://` or ports; `*.example.com` allows every name that ends in `.example.com` |
 | `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas or spaces, such as `https://music.example.com`; `*` does not work here |
+| `ONTHESPOT_FRAME_ANCESTORS` | not set | full web addresses of dashboards that may show the app inside their own page, separated by commas or spaces |
 | `ONTHESPOT_API_TOKEN` | not set | a secret that each browser must give once before it can use the app |
 
 `compose.yml` does not pass these on from `.env`. Add the ones you need under
@@ -134,6 +135,14 @@ drops a port that is not 80 or 443, the page opens but its buttons fail. Then
 set `ONTHESPOT_CORS_ORIGINS` to the address in your browser, such as
 `https://music.example.com`, with the port if it has one and no slash at the
 end.
+
+**Dashboards.** By default no other website can show the app inside its own
+page. If you use a dashboard that does this, set `ONTHESPOT_FRAME_ANCESTORS` to
+the dashboard's address, such as `https://dash.example.com` or
+`http://nas:3000`, with no slash at the end. The app skips an entry in any other
+form and writes a warning to the log. If the dashboard uses `https`, the app
+must use it too. If you also set a token, the dashboard must have the same host
+or domain name as the app.
 
 **Token.** With `ONTHESPOT_API_TOKEN` set, open
 `http://SERVER-IP:6767/auth?t=YOUR-TOKEN` once in each browser. The app then

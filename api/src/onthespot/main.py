@@ -396,7 +396,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# Last so it runs first: Host and Origin checks, and the token gate if its variable is set (see http_guard).
+# Last so it runs first: frame headers, Host and Origin checks, and the token gate if its variable is set (see http_guard).
 install_http_guards(app, cors_origins)
 
 

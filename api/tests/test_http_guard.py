@@ -14,6 +14,7 @@ from onthespot.http_guard import (
     ALLOWED_HOSTS_ENV,
     API_TOKEN_ENV,
     CORS_ORIGINS_ENV,
+    FRAME_ANCESTORS_ENV,
     TOKEN_COOKIE,
     env_list,
     install_http_guards,
@@ -25,7 +26,7 @@ TOKEN = "s3cret-Token_abc"
 COOKIE = f"{TOKEN_COOKIE}_8765"  # the test clients use port 8765
 
 
-def build_app(allowed_hosts, token=None):
+def build_app(allowed_hosts, token=None, frame_ancestors=None):
     app = FastAPI()
 
     @app.get("/read")
@@ -67,12 +68,14 @@ def build_app(allowed_hosts, token=None):
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in (ALLOWED_HOSTS_ENV, API_TOKEN_ENV)
+        if k not in (ALLOWED_HOSTS_ENV, API_TOKEN_ENV, FRAME_ANCESTORS_ENV)
     }
     if allowed_hosts is not None:
         env[ALLOWED_HOSTS_ENV] = allowed_hosts
     if token is not None:
         env[API_TOKEN_ENV] = token
+    if frame_ancestors is not None:
+        env[FRAME_ANCESTORS_ENV] = frame_ancestors
     with patch.dict("os.environ", env, clear=True):
         install_http_guards(app, CORS_ORIGINS)
     return app
@@ -428,6 +431,80 @@ class FetchMetadataTests(unittest.TestCase):
     def test_foreign_origin_from_another_site_refused(self):
         headers = fetch_meta("cross-site", Origin="https://evil.example")
         self.assertEqual(self.status("GET", "/read", headers), 403)
+
+
+class FrameHeaderTests(unittest.TestCase):
+    def client(self, frame_ancestors=None, token=None):
+        app = build_app(None, token, frame_ancestors)
+        return TestClient(app, base_url="http://192.168.1.50:6767")
+
+    def assertFraming(self, response, policy, options):
+        self.assertEqual(response.headers.get_list("content-security-policy"), [policy])
+        self.assertEqual(response.headers.get_list("x-frame-options"), options)
+
+    def test_every_response_allows_only_the_app_itself_by_default(self):
+        cases = (
+            (200, "/", {}),
+            (200, "/sse", {}),
+            (404, "/missing", {}),
+            (400, "/read", {"Host": "evil.example"}),
+            (403, "/read", {"Origin": "https://evil.example"}),
+        )
+        for value in (None, "", " , "):
+            client = self.client(value)
+            for status, path, headers in cases:
+                with self.subTest(value=value, path=path, status=status):
+                    response = client.get(path, headers=headers)
+                    self.assertEqual(response.status_code, status)
+                    self.assertFraming(response, "frame-ancestors 'self'", ["SAMEORIGIN"])
+        response = self.client(token=TOKEN).get("/")
+        self.assertEqual(response.status_code, 401)
+        self.assertFraming(response, "frame-ancestors 'self'", ["SAMEORIGIN"])
+
+    def test_listed_origins_are_added_and_x_frame_options_is_left_out(self):
+        for value in (
+            "https://Dash.example.com http://nas:3000",
+            "https://dash.example.com, http://nas:3000",
+        ):
+            self.assertFraming(
+                self.client(value).get("/"),
+                "frame-ancestors 'self' https://dash.example.com http://nas:3000",
+                [],
+            )
+
+    def test_bad_entries_are_ignored_and_logged(self):
+        for entry in (
+            "*",
+            "https://*",
+            "dash.example.com",
+            "https:",
+            "https://",
+            "javascript://dash.example.com",
+            "https://dash.example.com/",
+            "https://dash.example.com/x",
+            "https://dash.example.com;script-src",
+            "https://dash.example.com?q",
+            "https://user@dash.example.com",
+            "https://dash.example.com:port",
+            "'none'",
+            '"https://dash.example.com"',
+        ):
+            with self.subTest(entry=entry):
+                with self.assertLogs("http_guard", level="WARNING") as logs:
+                    client = self.client(entry)
+                self.assertIn(FRAME_ANCESTORS_ENV, logs.records[0].getMessage())
+                self.assertFraming(client.get("/"), "frame-ancestors 'self'", ["SAMEORIGIN"])
+                with self.assertLogs("http_guard", level="WARNING"):
+                    client = self.client(f"{entry} http://nas:3000")
+                self.assertFraming(client.get("/"), "frame-ancestors 'self' http://nas:3000", [])
+
+    def test_iframe_page_load_passes_only_with_listed_origins(self):
+        headers = fetch_meta("cross-site", NAVIGATE, **{"Sec-Fetch-Dest": "iframe"})
+        self.assertEqual(self.client().get("/", headers=headers).status_code, 403)
+        client = self.client("https://dash.example.com")
+        self.assertEqual(client.get("/", headers=headers).status_code, 200)
+        self.assertEqual(client.get("/read", headers=headers).status_code, 403)
+        self.assertEqual(client.post("/", headers=headers).status_code, 403)
 
 
 class TokenGateOffTests(unittest.TestCase):
