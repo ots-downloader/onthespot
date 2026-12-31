@@ -17,6 +17,7 @@ import {
   YouTubeAuthentication,
   YouTubeAuthenticationStatus
 } from "../types";
+import { notify } from "./notifications";
 
 const config = {
   // Production UI is served by FastAPI, so use the current browser origin.
@@ -66,7 +67,15 @@ async function request(
   ) {
     headers.set("Content-Type", "application/json");
   }
-  return fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 403) await notifyRefusal(response.clone());
+  return response;
+}
+
+/** Shows the server's reason for a 403, which most callers replace with their own message. */
+async function notifyRefusal(response: Response): Promise<void> {
+  const message = await readErrorDetail(response, "");
+  if (message) notify({ id: "request-refused", title: "Request refused", message, status: "error" });
 }
 
 export async function checkServerHealth(): Promise<{

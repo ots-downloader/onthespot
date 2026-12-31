@@ -136,8 +136,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const handleSaveAll = async () => {
     setIsSaving(true);
     setTargetBackendUrl(localBackendUrl);
-    await onSave();
+    const saved = await onSave();
     setIsSaving(false);
+    if (!saved) return;
     setIsSavedNotice(true);
     setTimeout(() => setIsSavedNotice(false), 2500);
   };

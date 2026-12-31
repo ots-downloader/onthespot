@@ -19,6 +19,11 @@ A request with neither header passes: curl, scripts, and a
 cross-site GET to a plain-http LAN address, where browsers leave out
 Sec-Fetch-Site.  So a GET route must not change state.
 
+The UI's own script and style files (GET under /assets/) skip the Origin rule.
+Browsers may send an Origin for them even on the same site, so without this a
+proxy that changes the Host would leave a blank page in place of the UI, which
+shows the refusal and its fix.  They are the same public files on every install.
+
 Every response also tells the browser who may show the app in a frame: only the
 app itself, plus the origins in ONTHESPOT_FRAME_ANCESTORS.  Starlette's own plain
 "Internal Server Error" for an unhandled exception is made outside all
@@ -41,7 +46,7 @@ from ipaddress import ip_address
 from urllib.parse import parse_qs, urlsplit
 
 from starlette.requests import cookie_parser
-from starlette.responses import PlainTextResponse, RedirectResponse
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .runtimedata import get_logger
@@ -58,8 +63,9 @@ _TOKEN_REFUSED = "Not signed in. Open OnTheSpot from the OnTheSpot launcher."
 _OTHER_SITE = frozenset({b"cross-site", b"same-site"})
 _HOME_SUFFIXES = (".local", ".localhost", ".home.arpa", ".internal", ".lan")
 _HOST = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]{1,254})(?::(\d{0,5}))?")
-_MAX_LOGGED_HOSTS = 100
+_MAX_LOGGED = 100
 _PAGES = frozenset({"/", "/index.html", "/auth"})  # see main.py's web-ui mount
+_ASSETS = "/assets/"  # Vite's output folder for the UI's script and style files
 
 
 def token_cookie_name(scope: Scope) -> str:
@@ -154,6 +160,18 @@ def _is_private_name(name: str) -> bool:
     return True
 
 
+class _RefusalLog:
+    """Log each distinct refusal once, for the first _MAX_LOGGED of them."""
+
+    def __init__(self) -> None:
+        self.logged: set[str] = set()
+
+    def add(self, message: str) -> None:
+        if message not in self.logged and len(self.logged) < _MAX_LOGGED:
+            self.logged.add(message)
+            logger.warning(message)
+
+
 class HostCheckMiddleware:
     """Refuse requests whose Host is neither a private name nor an allowed one.
 
@@ -163,19 +181,13 @@ class HostCheckMiddleware:
     def __init__(self, app: ASGIApp, allowed_hosts: Iterable[str]) -> None:
         self.app = app
         self.allowed_hosts = tuple(host.removesuffix(".") for host in allowed_hosts)
-        self.logged: set[str] = set()
+        self.log = _RefusalLog()
 
     def _allowed(self, name: str) -> bool:
         return _is_private_name(name) or any(
             name == pattern or (pattern.startswith("*.") and name.endswith(pattern[1:]))
             for pattern in self.allowed_hosts
         )
-
-    def _log_once(self, name: str, message: str) -> None:
-        """Log each refused name once, for the first _MAX_LOGGED_HOSTS names."""
-        if name not in self.logged and len(self.logged) < _MAX_LOGGED_HOSTS:
-            self.logged.add(name)
-            logger.warning(message)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket"):
@@ -188,8 +200,8 @@ class HostCheckMiddleware:
                         f'OnTheSpot does not accept the address "{host[0]}". '
                         f"Add it to {ALLOWED_HOSTS_ENV}."
                     )
-                    self._log_once(host[0], message)
-                await PlainTextResponse(message, status_code=400)(scope, receive, send)
+                    self.log.add(message)
+                await JSONResponse({"detail": message}, status_code=400)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
@@ -205,6 +217,7 @@ class OriginCheckMiddleware:
     def __init__(self, app: ASGIApp, allowed_origins: Iterable[str], framed: bool = False) -> None:
         self.app = app
         self.allowed_origins = frozenset(allowed_origins)
+        self.log = _RefusalLog()
         self.page_dests = (b"document", b"iframe") if framed else (b"document",)
 
     def _origin_allowed(self, origin: str, scope: Scope) -> bool:
@@ -220,6 +233,10 @@ class OriginCheckMiddleware:
             return False
         port = sent[2] or _DEFAULT_PORTS[sent[0]]
         return port == own[1] if own[1] else port in (80, 443)
+
+    @staticmethod
+    def _is_ui_asset(scope: Scope) -> bool:
+        return scope.get("method") == "GET" and scope["path"].startswith(_ASSETS)
 
     @staticmethod
     def _origin_refusal(origin: str) -> str:
@@ -256,8 +273,9 @@ class OriginCheckMiddleware:
             raw = next((v for k, v in scope["headers"] if k == b"origin"), None)
             if raw is not None:
                 origin = raw.decode("latin-1")
-                if not self._origin_allowed(origin, scope):
+                if not self._is_ui_asset(scope) and not self._origin_allowed(origin, scope):
                     refusal = self._origin_refusal(origin)
+                    self.log.add(refusal)
             elif kind == "http" and self._other_site_refused(scope):
                 refusal = "Cross-site request refused"
         if refusal is None:
@@ -265,7 +283,7 @@ class OriginCheckMiddleware:
         elif kind == "websocket":
             await send({"type": "websocket.close", "code": 1008})
         else:
-            await PlainTextResponse(refusal, status_code=403)(scope, receive, send)
+            await JSONResponse({"detail": refusal}, status_code=403)(scope, receive, send)
 
 
 class FrameHeadersMiddleware:

@@ -10,7 +10,7 @@ from starlette.testclient import TestClient, WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
 from onthespot.http_guard import (
-    _MAX_LOGGED_HOSTS,
+    _MAX_LOGGED,
     ALLOWED_HOSTS_ENV,
     API_TOKEN_ENV,
     CORS_ORIGINS_ENV,
@@ -42,6 +42,10 @@ def build_app(allowed_hosts, token=None, frame_ancestors=None):
     @app.get("/index.html")
     def page():
         return {"page": True}
+
+    @app.api_route("/assets/app.js", methods=["GET", "POST"])
+    def asset():
+        return "js"
 
     @app.get("/updates/check")
     def updates_check():
@@ -194,7 +198,10 @@ class RefusalMessageTests(unittest.TestCase):
         self.client = TestClient(build_app(None), base_url="http://127.0.0.1:6767")
 
     def get(self, **headers):
-        return self.client.get("/read", headers=headers).text
+        response = self.client.get("/read", headers=headers)
+        self.assertEqual(response.headers["content-type"], "application/json")
+        self.assertEqual(list(response.json()), ["detail"])
+        return response.json()["detail"]
 
     def test_refused_host_names_the_fix(self):
         with self.assertLogs("http_guard", level="WARNING"):
@@ -225,9 +232,30 @@ class RefusalMessageTests(unittest.TestCase):
         self.assertEqual(len(logs.records), 2)
         self.assertIn("ONTHESPOT_ALLOWED_HOSTS", logs.records[0].getMessage())
         with self.assertLogs("http_guard", level="WARNING") as logs:
-            for number in range(_MAX_LOGGED_HOSTS + 20):
+            for number in range(_MAX_LOGGED + 20):
                 self.get(Host=f"n{number}.example")
-        self.assertEqual(len(logs.records), _MAX_LOGGED_HOSTS - 2)
+        self.assertEqual(len(logs.records), _MAX_LOGGED - 2)
+
+    def test_each_refused_origin_is_logged_once_up_to_a_cap(self):
+        with self.assertLogs("http_guard", level="WARNING") as logs:
+            self.get(Origin="https://a.example")
+            self.get(Origin="https://A.example")
+            self.get(Origin="https://a.example:8443")
+            self.get(Origin="null")
+            self.get(Origin="https://b.example<script>")
+        messages = [record.getMessage() for record in logs.records]
+        self.assertEqual(len(messages), 3)
+        self.assertIn("ONTHESPOT_CORS_ORIGINS=https://a.example ", messages[0])
+        self.assertNotIn("script", messages[2])
+        with self.assertLogs("http_guard", level="WARNING") as logs:
+            for number in range(_MAX_LOGGED + 20):
+                self.get(Origin=f"https://n{number}.example")
+        self.assertEqual(len(logs.records), _MAX_LOGGED - 3)
+
+    def test_request_from_another_site_gets_a_json_refusal(self):
+        self.assertEqual(
+            self.get(**{"Sec-Fetch-Site": "cross-site"}), "Cross-site request refused"
+        )
 
 
 class AllowedHostsTests(unittest.TestCase):
@@ -288,6 +316,18 @@ class GuardsOnTests(unittest.TestCase):
                     method, "/read", headers={"Origin": origin}
                 )
                 self.assertEqual(response.status_code, 403, (method, origin))
+
+    def test_ui_asset_loads_behind_a_proxy_that_changes_the_host(self):
+        headers = {"Origin": "https://music.example.com"}
+        response = self.client.get("/assets/app.js", headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("access-control-allow-origin", response.headers)
+        for method, path in (("POST", "/assets/app.js"), ("GET", "/assets"), ("GET", "/x/assets/a")):
+            response = self.client.request(method, path, headers=headers)
+            self.assertEqual(response.status_code, 403, (method, path))
+        headers["Host"] = "evil.example"
+        response = self.client.get("/assets/app.js", headers=headers)
+        self.assertEqual(response.status_code, 400)
 
     def test_same_or_cors_listed_origin_get_passes(self):
         for origin in ("http://127.0.0.1:8765", "https://ui.example.org"):

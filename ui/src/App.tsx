@@ -459,7 +459,7 @@ export default function App() {
   };
 
   const handleSaveConfig = async () => {
-    await saveOTSConfig();
+    if (!(await saveOTSConfig())) return false;
 
     addNotification({
       title: "Configuration Saved",

@@ -131,10 +131,10 @@ not accept the address" and the name to add. To turn off the address check, set
 
 **Reverse proxy.** If the proxy passes on the original `Host` header with its
 port, only the rule above applies. If the proxy changes the `Host` header, or
-drops a port that is not 80 or 443, the page opens but its buttons fail. Then
-set `ONTHESPOT_CORS_ORIGINS` to the address in your browser, such as
-`https://music.example.com`, with the port if it has one and no slash at the
-end.
+drops a port that is not 80 or 443, the page opens but its buttons fail with
+the notice "Request refused". Then set `ONTHESPOT_CORS_ORIGINS` to the address
+in your browser, such as `https://music.example.com`, with the port if it has
+one and no slash at the end.
 
 **Dashboards.** By default no other website can show the app inside its own
 page. If you use a dashboard that does this, set `ONTHESPOT_FRAME_ANCESTORS` to
