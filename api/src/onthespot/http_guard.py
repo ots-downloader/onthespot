@@ -3,7 +3,8 @@
 Both checks switch on only when ONTHESPOT_ALLOWED_HOSTS holds a comma-separated
 list of host names (no ports), e.g. ``127.0.0.1,localhost``.  With the variable
 unset or empty nothing is installed, so reverse-proxy setups that rewrite Host
-keep working unchanged.  An Origin passes only if it is in the CORS list or names
+keep working unchanged.  A request with an Origin, whatever its method, passes only if
+that Origin is in the CORS list or names
 an allowed host on the same host:port as the request's own Host header.
 With the same switch, a request whose Sec-Fetch-Site says another site started
 it is refused too, since a plain cross-site GET (an image tag, a link) carries
@@ -33,7 +34,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 ALLOWED_HOSTS_ENV = "ONTHESPOT_ALLOWED_HOSTS"
 API_TOKEN_ENV = "ONTHESPOT_API_TOKEN"
 TOKEN_COOKIE = "onthespot_token"  # prefix; the full name ends in _<port>
-_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
 _TOKEN_REFUSED = "Not signed in. Open OnTheSpot from the OnTheSpot launcher."
 _OTHER_SITE = frozenset({b"cross-site", b"same-site"})
@@ -61,7 +61,7 @@ def token_cookie_name(scope: Scope) -> str:
 
 
 class OriginCheckMiddleware:
-    """Refuse state-changing requests and WebSocket handshakes from foreign origins.
+    """Refuse requests and WebSocket handshakes from foreign origins.
 
     Pure ASGI rather than BaseHTTPMiddleware: it only inspects the scope and
     either answers 403 or passes the untouched receive/send through, so
@@ -119,9 +119,7 @@ class OriginCheckMiddleware:
                 scope, receive, send
             )
             return
-        if kind == "websocket" or (
-            kind == "http" and scope["method"] not in _SAFE_METHODS
-        ):
+        if kind in ("http", "websocket"):
             origin = next((v for k, v in scope["headers"] if k == b"origin"), None)
             if origin is not None and not self._origin_allowed(
                 origin.decode("latin-1"), scope

@@ -128,9 +128,30 @@ class GuardsOnTests(unittest.TestCase):
         )
 
     def test_sse_still_streams_with_guards_on(self):
-        response = self.client.get("/sse", headers={"Origin": "https://evil.example"})
+        response = self.client.get("/sse", headers={"Origin": "http://127.0.0.1:8765"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text, "data: 1\n\ndata: 2\n\n")
+
+    def test_foreign_origin_gets_403_whatever_the_method(self):
+        for origin in ("https://evil.example", "null", "http://127.0.0.1:5173"):
+            for method in ("GET", "HEAD", "OPTIONS"):
+                response = self.client.request(
+                    method, "/read", headers={"Origin": origin}
+                )
+                self.assertEqual(response.status_code, 403, (method, origin))
+
+    def test_same_or_cors_listed_origin_get_passes(self):
+        for origin in ("http://127.0.0.1:8765", "https://ui.example.org"):
+            response = self.client.get("/read", headers={"Origin": origin})
+            self.assertEqual(response.status_code, 200, origin)
+
+    def test_cors_preflight_from_listed_origin_passes(self):
+        headers = {
+            "Origin": "https://ui.example.org",
+            "Access-Control-Request-Method": "POST",
+        }
+        response = self.client.options("/write", headers=headers)
+        self.assertEqual(response.status_code, 200)
 
     def test_foreign_origin_post_gets_403(self):
         self.assertEqual(self.post("https://evil.example"), 403)
