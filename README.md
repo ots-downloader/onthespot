@@ -46,6 +46,7 @@ Documentation:
 
 1. [**Installation Guide**](docs/INSTALLATION.md)
 2. [**Basic Usage Instructions**](docs/USAGE.md)
+3. [**Security Settings**](docs/INSTALLATION.md#security-settings)
 
 ### Adding a Spotify account
 

@@ -92,6 +92,77 @@ container is already your own user.
 to the data folders, add `--user 1000:1000` (or your `PUID:PGID`) after `exec`,
 so the app can still change the files it makes.
 
+### Security settings
+
+The app checks each request before it answers. These checks are on by default,
+and most home installs need no setup. You can open the app by:
+
+- an IP address, such as `192.168.1.50`
+- `localhost`
+- a name with no dot, such as `nas`
+- a name that ends in `.local`, `.localhost`, `.home.arpa`, `.internal` or `.lan`
+
+The app refuses any other address, and it refuses changes that other websites
+try to make. A normal link to the app still works.
+
+| Variable | Default | Use |
+| --- | --- | --- |
+| `ONTHESPOT_ALLOWED_HOSTS` | not set | more names you use to open the app, separated by commas, without `https://` or ports; `*.example.com` allows every name that ends in `.example.com` |
+| `ONTHESPOT_CORS_ORIGINS` | not set | full web addresses that may send requests to the app, separated by commas, such as `https://music.example.com`; `*` does not work here |
+| `ONTHESPOT_API_TOKEN` | not set | a secret that each browser must give once before it can use the app |
+
+`compose.yml` does not pass these on from `.env`. Add the ones you need under
+`environment:` for the `onthespot` service, for example:
+
+```yaml
+    environment:
+      ONTHESPOT_ALLOWED_HOSTS: "music.example.com"
+```
+
+Then run `docker compose up -d`.
+
+**Domain or Tailscale name.** If you open the app by a public name, such as
+`music.example.com` or `nas.your-tailnet.ts.net`, add that name to
+`ONTHESPOT_ALLOWED_HOSTS`. Do the same for a router name that is not in the
+list above, such as `nas.fritz.box`. Without it the page shows "OnTheSpot does
+not accept the address" and the name to add. To turn off the address check, set
+`ONTHESPOT_ALLOWED_HOSTS` to `*`. The check on other websites stays on.
+
+**Reverse proxy.** If the proxy passes on the original `Host` header with its
+port, only the rule above applies. If the proxy changes the `Host` header, or
+drops a port that is not 80 or 443, the page opens but its buttons fail. Then
+set `ONTHESPOT_CORS_ORIGINS` to the address in your browser, such as
+`https://music.example.com`, with the port if it has one and no slash at the
+end.
+
+**Token.** With `ONTHESPOT_API_TOKEN` set, open
+`http://SERVER-IP:6767/auth?t=YOUR-TOKEN` once in each browser. The app then
+stores a cookie and opens the UI. You may need to do this again after you close
+the browser. Use a long random value with only letters, digits, `-` and `_`.
+The Docker health check does not send the token, so Docker marks the container
+unhealthy while the token is set. The app itself still runs.
+
+**FFmpeg arguments.** The **Custom FFmpeg Arguments** setting (`ffmpeg_args`)
+takes only the options below. You can add a stream name to an option, such as
+`-b:a`.
+
+| Kind | Options |
+| --- | --- |
+| Codec | `-c`, `-codec`, `-acodec`, `-profile`, `-application`, `-frame_duration`, `-vbr` |
+| Bitrate and quality | `-b`, `-ab`, `-maxrate`, `-minrate`, `-bufsize`, `-q`, `-qscale`, `-aq`, `-compression_level`, `-cutoff` |
+| Sound format | `-ar`, `-ac`, `-sample_fmt`, `-channel_layout`, `-ch_layout` |
+| Tags and container | `-metadata`, `-map_metadata`, `-id3v2_version`, `-write_id3v1`, `-write_xing`, `-movflags` |
+| Filters | `-af`, `-filter` |
+| Other | `-threads`, `-loglevel`, `-v`, `-vn`, `-an`, `-sn`, `-dn`, `-hide_banner`, `-nostats` |
+
+`-af` and `-filter` take only these filters: `acompressor`, `afade`, `aformat`,
+`alimiter`, `apad`, `aresample`, `atempo`, `atrim`, `bass`, `dynaudnorm`,
+`equalizer`, `highpass`, `loudnorm`, `lowpass`, `pan`, `silenceremove`,
+`treble`, `volume`. Filter values cannot contain quotes or square brackets.
+
+No argument can contain a slash, a backslash or a control character. If a saved
+value is not allowed, the app uses the default and writes a warning to the log.
+
 ### Images
 
 | Image | Tags |
