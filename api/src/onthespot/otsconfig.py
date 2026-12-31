@@ -385,10 +385,30 @@ class Config:
         :param value: The value to associate with the key.
         :return: The value that was set.
         """
-        if key in CREDENTIAL_KEYS:
-            self.__credential_values[key] = value.copy() if isinstance(value, (list, dict)) else value
-            self.__credentials.save(self.__credential_values)
-            return value
+        return self.set_many({key: value})
+
+    def set_many(self, values):
+        """Set each key in *values*, writing the credential store at most once.
+
+        The store is written first, so a value it cannot hold raises before any
+        key has changed.
+
+        :return: What set() returns for the last key, or None for no keys.
+        """
+        credentials = {
+            key: value.copy() if isinstance(value, (list, dict)) else value
+            for key, value in values.items()
+            if key in CREDENTIAL_KEYS
+        }
+        if credentials:
+            self.__credentials.save({**self.__credential_values, **credentials})
+            self.__credential_values.update(credentials)
+        result = None
+        for key, value in values.items():
+            result = value if key in credentials else self.__set(key, value)
+        return result
+
+    def __set(self, key, value):
         if key.startswith("_"):
             self.__config[key] = value
         elif self.validate_value(value, key) is not None:

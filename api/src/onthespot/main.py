@@ -983,10 +983,10 @@ async def get_config():
 
 @app.patch("/config/set", status_code=status.HTTP_200_OK)
 async def update_partial_config(patch_data: dict):
+    """Set every key in the body, or none of them if any is refused."""
     model_fields = AppSettings.model_fields
-    result = None
+    validated = {}
 
-    # Check before setting anything so a refused key leaves the config unchanged.
     for key in patch_data:
         if key in API_REFUSED_KEYS:
             raise HTTPException(
@@ -1023,10 +1023,9 @@ async def update_partial_config(patch_data: dict):
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        # 3. Store the validated value
-        result = config.set(key, validated_value)
+        validated[key] = validated_value
 
-    return result
+    return config.set_many(validated)
 
 
 @app.post("/config/save")
