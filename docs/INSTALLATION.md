@@ -100,7 +100,8 @@ and most home installs need no setup. You can open the app by:
 - an IP address, such as `192.168.1.50`
 - `localhost`
 - a name with no dot, such as `nas`
-- a name that ends in `.local`, `.localhost`, `.home.arpa`, `.internal` or `.lan`
+- a name that ends in `.local`, `.localhost`, `.localdomain`, `.home`,
+  `.home.arpa`, `.internal` or `.lan`
 
 The app refuses any other address, and it refuses changes that other websites
 try to make. A normal link to the app still works.

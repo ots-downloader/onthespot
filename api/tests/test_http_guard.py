@@ -115,6 +115,9 @@ class DefaultHostTests(unittest.TestCase):
         "ots.home.arpa",
         "ots.internal",
         "music.lan",
+        "nas.home:6767",
+        "nas.localdomain:6767",
+        "localhost.localdomain",
     )
 
     def setUp(self):
@@ -152,6 +155,7 @@ class DefaultHostTests(unittest.TestCase):
             "192.168.1.50.nip.io",
             "local.evil.example",
             "evillan.example",
+            "nas.home.evil.example",
             "nas.local.evil.example:6767",
             "localhost..",
         ):
