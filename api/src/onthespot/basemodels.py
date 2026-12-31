@@ -47,6 +47,10 @@ class QueueBatch(BaseModel):
     profile_id: str | None = None
 
 
+class PendingRemove(BaseModel):
+    local_ids: list[int]
+
+
 class QueueVerify(BaseModel):
     local_ids: list[str] = []
     retry: bool = True
@@ -339,7 +343,8 @@ class QueueItem(BaseModel):
     local_id: int
     item_service: str
     item_type: str
-    item_id: str
+    # Deezer, Tidal, Qobuz and SoundCloud return ids as JSON numbers.
+    item_id: str = Field(coerce_numbers_to_str=True)
     item_url: str
     playlist_name: str = ""
     playlist_by: str = ""

@@ -5,12 +5,14 @@ from _support import TEST_ROOT  # noqa: F401
 
 from fastapi.testclient import TestClient  # noqa: E402
 from onthespot import updater  # noqa: E402
+from onthespot.basemodels import DownloadProfile, ItemStatus, QueueItem  # noqa: E402
 from onthespot.main import app, search_service_catalogs  # noqa: E402
 from onthespot.otsconfig import config
 from onthespot.playlist_automation import (  # noqa: E402
     PlaylistAutomationError,
     normalize_playlist_redirect_uri,
 )
+from onthespot.runtimedata import get_logger, pending
 
 
 class ApiSmokeTests(unittest.TestCase):
@@ -96,6 +98,148 @@ class ApiSmokeTests(unittest.TestCase):
                 self.assertIsInstance(payload["items"], list)
                 self.assertEqual(payload["count"], len(payload["items"]))
                 self.assertNotIn("_queue", payload)
+
+    def test_clear_pending_empties_the_staged_list(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items(["a", "b"])
+
+        response = self.client.post("/queue/pending/clear")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/queue/pending").json()["count"], 0)
+
+    def _write_log(self, text):
+        log_path = config.get("_log_file")
+        self.addCleanup(lambda: open(log_path, "w", encoding="utf-8").close())
+        with open(log_path, "w", encoding="utf-8") as log_file:
+            log_file.write(text)
+
+    def test_logs_keep_a_multi_line_record_as_one_entry(self):
+        self._write_log(
+            "[2026-12-14 10:00:00,000 :: test :: test.py -> 1:test() :: INFO] -> first\n"
+            "[2026-12-14 10:00:01,000 :: test :: test.py -> 2:test() :: DEBUG] -> boom\n"
+            "Traceback (most recent call last):\n"
+            '  File "test.py", line 2, in test\n'
+            "ValueError: boom\n"
+            "[2026-12-14 10:00:02,000 :: test :: test.py -> 3:test() :: INFO] -> last\n"
+        )
+
+        entries = self.client.get("/logs").json()
+
+        self.assertEqual([entry["level"] for entry in entries], ["INFO", "DEBUG", "INFO"])
+        self.assertEqual(entries[1]["timestamp"], "2026-12-14 10:00:01")
+        self.assertIn("boom", entries[1]["message"])
+        self.assertIn("Traceback (most recent call last):", entries[1]["message"])
+        self.assertIn("ValueError: boom", entries[1]["message"])
+
+    def test_logs_limit_counts_entries_not_lines(self):
+        record = (
+            "[2026-12-14 10:00:00,000 :: test :: test.py -> 1:test() :: WARNING] -> failed\n"
+            + "Traceback line\n" * 5
+        )
+        self._write_log(record * 120)
+
+        entries = self.client.get("/logs").json()
+
+        self.assertEqual(len(entries), 100)
+        self.assertTrue(all(entry["level"] == "WARNING" for entry in entries))
+    
+    def _staged_item(self, local_id):
+        return QueueItem(
+            local_id=local_id,
+            item_service="deezer",
+            item_type="track",
+            item_id=f"track-{local_id}",
+            item_url=f"https://www.deezer.com/track/{local_id}",
+            parent_category="album",
+            item_status=ItemStatus.WAITING,
+            download_profile=DownloadProfile(id="p1", name="test", format="mp3", bitrate=128),
+        )
+
+    def test_cancel_removes_a_staged_item(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(4), self._staged_item(5)])
+
+        response = self.client.post("/queue/pending/action", params={"lid": "4", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item.local_id for item in pending.get_items()], [5])
+
+    def test_cancel_of_an_unknown_staged_id_is_not_found(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(4)])
+
+        response = self.client.post("/queue/pending/action", params={"lid": "99999", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(len(pending.get_items()), 1)
+
+    def test_cancel_with_a_non_numeric_id_is_a_validation_error(self):
+        response = self.client.post("/queue/pending/action", params={"lid": "abc", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 422)
+
+    def test_cancel_of_an_item_the_worker_already_took_is_not_found(self):
+        # The download worker can pop the item between the scan and the remove.
+        self.addCleanup(pending.replace_items, [])
+        item = self._staged_item(4)
+        pending.replace_items([item])
+
+        def worker_takes_it(target):
+            pending.replace_items([])
+            raise ValueError("deque.remove(x): x not in deque")
+
+        with patch.object(pending, "remove", side_effect=worker_takes_it):
+            response = self.client.post("/queue/pending/action", params={"lid": "4", "action": "cancel"})
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_clear_logs_empties_the_log_file(self):
+        log_path = config.get("_log_file")
+        with open(log_path, "a", encoding="utf-8") as log_file:
+            log_file.write("[2026-12-14 10:00:00,000 :: test :: test.py -> 1:test() :: INFO] -> clear me\n")
+
+        response = self.client.post("/logs/clear")
+        get_logger("test").error("written after clear")
+
+        self.assertEqual(response.status_code, 200)
+        with open(log_path, encoding="utf-8") as log_file:
+            contents = log_file.read()
+        self.assertNotIn("clear me", contents)
+        self.assertTrue(contents.startswith("["), contents[:80])
+        self.assertIn("written after clear", contents)
+
+    def _staged_item(self, local_id):
+        return QueueItem(
+            local_id=local_id,
+            item_service="deezer",
+            item_type="track",
+            item_id=f"track-{local_id}",
+            item_url=f"https://www.deezer.com/track/{local_id}",
+            parent_category="album",
+            item_status=ItemStatus.WAITING,
+            download_profile=DownloadProfile(id="p1", name="test", format="mp3", bitrate=128),
+        )
+
+    def test_remove_pending_takes_several_staged_items_in_one_request(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(i) for i in (4, 5, 6, 7)])
+
+        response = self.client.post("/queue/pending/remove", json={"local_ids": [4, 6, 99]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"removed": 2})
+        self.assertEqual([item.local_id for item in pending.get_items()], [5, 7])
+
+    def test_remove_pending_with_no_matching_ids_removes_nothing(self):
+        self.addCleanup(pending.replace_items, [])
+        pending.replace_items([self._staged_item(4)])
+
+        response = self.client.post("/queue/pending/remove", json={"local_ids": [99]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"removed": 0})
+        self.assertEqual(len(pending.get_items()), 1)
 
     def test_cross_service_search_returns_results_without_enqueueing(self):
         provider_result = {

@@ -132,7 +132,7 @@ def get_account_token(service: str, rotate: bool = False):
         if usable(index):
             if config.get("rotate_active_account_number"):
                 logger.debug(
-                    "Rotating to %s account \n#%s : %s",
+                    "Rotating to %s account #%s : %s",
                     account_pool[index]['service'],
                     index,
                     account_pool[index]['uuid']

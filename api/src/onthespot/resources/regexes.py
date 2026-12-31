@@ -30,7 +30,9 @@ SPOTIFY_URL_REGEX = re.compile(
 )
 TIDAL_URL_REGEX = re.compile(
     r"https?://(www.|listen.)?tidal.com/(browse/)?"
-    r"(?P<type>album|track|artist|playlist|mix)/(?P<id>[-a-z0-9]+)"
+    r"(?P<type>album|track|artist|playlist|mix)/"
+    # Skip a title part, as in album/some-title/123, only when a number id follows it.
+    r"(?:[^/?#]+/(?=\d+(?:[/?#]|$)))?(?P<id>[-a-z0-9]+)"
 )
 YOUTUBE_MUSIC_URL_REGEX = re.compile(
     r"https?://music.youtube.com/"

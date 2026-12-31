@@ -155,6 +155,17 @@ class ThreadSafeDeque:
         with self._lock:
             self._deque.remove(item)
 
+    def remove_matching(self, predicate) -> int:
+        """Remove every item for which *predicate* is true, in one pass under
+        the lock, and return how many were removed."""
+        with self._lock:
+            kept = [item for item in self._deque if not predicate(item)]
+            removed = len(self._deque) - len(kept)
+            if removed:
+                self._deque.clear()
+                self._deque.extend(kept)
+            return removed
+
     def empty(self):
         queue = self.__len__()
         return not queue > 0
