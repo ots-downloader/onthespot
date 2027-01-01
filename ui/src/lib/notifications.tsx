@@ -16,6 +16,25 @@ function isRepeatedRefusal(shown: NotificationBannerItem, incoming: Notification
   );
 }
 
+const REFUSAL_WINDOW_MS = 1000;
+
+/**
+ * True when `incoming` is a caller's own error for a request whose refusal notice, with the
+ * server's reason, went up a moment before. The banner list then keeps only the refusal notice.
+ */
+function followsRefusal(shown: NotificationBannerItem[], incoming: NotificationBannerItem): boolean {
+  return (
+    incoming.status === "error" &&
+    incoming.id !== REFUSAL_NOTIFICATION_ID &&
+    shown.some(
+      (n) =>
+        n.id === REFUSAL_NOTIFICATION_ID &&
+        n.message !== incoming.message &&
+        new Date(incoming.timestamp ?? 0).getTime() - new Date(n.timestamp ?? 0).getTime() < REFUSAL_WINDOW_MS,
+    )
+  );
+}
+
 /** True for links inside the app, such as "#settings/max_queue_size" or "#diagnostics". */
 export function isInAppLink(url: string): boolean {
   return url.startsWith("#");
@@ -81,6 +100,7 @@ export function useNotifications(userId?: string) {
       if (prev.some((n) => n.id === newNotif.id)) {
         return prev.map((n) => (n.id === newNotif.id ? newNotif : n));
       }
+      if (followsRefusal(prev, newNotif)) return prev;
       return [newNotif, ...prev.filter((n) => !isRepeatedRefusal(n, newNotif))].slice(0, 5);
     });
 

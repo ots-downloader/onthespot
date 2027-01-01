@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import tempfile
@@ -51,6 +52,24 @@ class WriteJsonFileTests(unittest.TestCase):
         with patch("onthespot.otsconfig.os.fsync", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 _write_json_file(str(self.path), {"new": 1})
+
+        self.assertEqual(self.path.read_text(encoding="utf-8"), '{"old": true}')
+        self.assertEqual(self.folder_names(), ["otsconfig.json"])
+
+    def test_file_system_without_fsync_still_gets_the_new_content(self):
+        with patch("onthespot.otsconfig.os.fsync", side_effect=OSError(errno.EINVAL, "no fsync here")):
+            _write_json_file(str(self.path), {"new": 1})
+
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {"new": 1})
+        self.assertEqual(self.folder_names(), ["otsconfig.json"])
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "root may write any file")
+    def test_read_only_file_is_left_alone(self):
+        self.path.chmod(0o444)
+        self.addCleanup(self.path.chmod, 0o644)
+
+        with self.assertRaises(PermissionError):
+            _write_json_file(str(self.path), {"new": 1})
 
         self.assertEqual(self.path.read_text(encoding="utf-8"), '{"old": true}')
         self.assertEqual(self.folder_names(), ["otsconfig.json"])

@@ -1,4 +1,5 @@
 import copy
+import errno
 import json
 import logging
 import os
@@ -29,13 +30,16 @@ def _write_json_file(path, data):
     to is the one replaced.  A failed write to the temporary file raises OSError
     and leaves the old file as it was.  Only when the temporary file cannot be
     made or cannot take the file's place, as with a file that Docker mounts on
-    its own, are the bytes written over the file.  One write runs at a time, and
+    its own, are the bytes written over the file.  A file marked read-only is
+    never written: that raises PermissionError.  One write runs at a time, and
     each builds its text only when its turn comes, so the last write is the newest.
     """
     path = os.path.realpath(path)
     temp_path = f"{path}.tmp"
     with _write_lock:
         payload = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
+        if os.path.exists(path) and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, "The settings file is read-only", path)
         try:
             temp_file = open(temp_path, "wb")
         except OSError:
@@ -45,7 +49,7 @@ def _write_json_file(path, data):
             with temp_file:
                 temp_file.write(payload)
                 temp_file.flush()
-                os.fsync(temp_file.fileno())
+                _sync_if_supported(temp_file)
         except OSError:
             _remove_quietly(temp_path)
             raise
@@ -56,6 +60,15 @@ def _write_json_file(path, data):
         except OSError:
             _remove_quietly(temp_path)
             _write_in_place(path, payload)
+
+
+def _sync_if_supported(file):
+    """Flush file to the disk, passing over a file system that has no such call."""
+    try:
+        os.fsync(file.fileno())
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+            raise
 
 
 def _write_in_place(path, payload):
