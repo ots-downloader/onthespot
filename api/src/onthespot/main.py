@@ -1024,7 +1024,7 @@ async def update_partial_config(patch_data: dict):
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         try:
-            json.dumps(validated_value, ensure_ascii=False).encode("utf-8")
+            json.dumps(adapter.dump_python(validated_value, mode="json"), ensure_ascii=False).encode("utf-8")
         except (UnicodeEncodeError, TypeError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

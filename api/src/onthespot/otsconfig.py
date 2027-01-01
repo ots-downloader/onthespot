@@ -29,12 +29,13 @@ def _write_json_file(path, data):
     to is the one replaced.  A failed write to the temporary file raises OSError
     and leaves the old file as it was.  Only when the temporary file cannot be
     made or cannot take the file's place, as with a file that Docker mounts on
-    its own, are the bytes written over the file.  One write runs at a time.
+    its own, are the bytes written over the file.  One write runs at a time, and
+    each builds its text only when its turn comes, so the last write is the newest.
     """
-    payload = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
     path = os.path.realpath(path)
     temp_path = f"{path}.tmp"
     with _write_lock:
+        payload = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
         try:
             temp_file = open(temp_path, "wb")
         except OSError:

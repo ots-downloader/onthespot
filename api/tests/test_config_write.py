@@ -114,6 +114,24 @@ class UnsavableTextTests(unittest.TestCase):
         self.assertIn("track_path_formatter", response.json()["detail"])
         self.assertEqual(config.get("track_path_formatter"), before)
 
+    def test_valid_download_profiles_are_still_accepted(self):
+        from fastapi.testclient import TestClient
+
+        from onthespot.main import app
+        from onthespot.otsconfig import config
+
+        before = config.get("download_profiles")
+        client = TestClient(app, base_url="http://127.0.0.1:6767")
+        try:
+            response = client.patch(
+                "/config/set",
+                json={"download_profiles": [{"id": "x", "name": "X", "format": "mp3", "bitrate": 320}]},
+            )
+        finally:
+            config.set("download_profiles", before)
+
+        self.assertEqual(response.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
