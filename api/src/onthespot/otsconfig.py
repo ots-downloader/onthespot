@@ -14,6 +14,32 @@ from .basemodels import AppSettings
 from .credentials import CREDENTIAL_KEYS, CredentialStore
 from .setting_checks import SETTING_CHECKS
 
+
+def _write_json_file(path, data):
+    """Write data to path as JSON, leaving the old file whole if the write fails.
+
+    The text is built and encoded before any file is opened, so a value that
+    cannot be stored raises ValueError or TypeError with the old file untouched.
+    The bytes go to a temporary file beside path, which then takes its place.
+    When path cannot be replaced, as with a file that Docker mounts on its own,
+    the bytes are written over it.
+    """
+    payload = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
+    temp_path = f"{path}.tmp"
+    try:
+        with open(temp_path, "wb") as tf:
+            tf.write(payload)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.replace(temp_path, path)
+    except OSError:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        with open(path, "wb") as cf:
+            cf.write(payload)
+
 logger = logging.getLogger(__name__)
 
 # PATCH /config/set refuses these keys; they stay settable in otsconfig.json.
@@ -428,9 +454,8 @@ class Config:
         for key in CREDENTIAL_KEYS:
             self.__config.pop(key, None)
         try:
-            with open(self.__cfg_path, "w", encoding="utf-8") as cf:
-                json.dump(self.__config, cf, indent=4, ensure_ascii=False)
-        except (IOError, OSError) as e:
+            _write_json_file(self.__cfg_path, self.__config)
+        except OSError as e:
             print(f"Failed to save config file: {e}")
 
     def reset(self):
@@ -441,9 +466,8 @@ class Config:
         If any step fails, appropriate fallback mechanisms are used to ensure that the application can still run.
         """
         try:
-            with open(self.__cfg_path, "w", encoding="utf-8") as cf:
-                json.dump(self.__template_data, cf, indent=4, ensure_ascii=False)
-        except (IOError, OSError) as e:
+            _write_json_file(self.__cfg_path, self.__template_data)
+        except OSError as e:
             print(f"Failed to reset config file: {e}")
         self.__config = self.__template_data.copy()
 

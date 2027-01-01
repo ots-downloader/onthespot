@@ -33,14 +33,14 @@ const NotificationItem: React.FC<{
   }, [notif.id]);
 
   useEffect(() => {
-    const autoDismissTimer = window.setTimeout(handleDismiss, 5000);
+    const autoDismissTimer = window.setTimeout(handleDismiss, notif.status === "error" ? 15000 : 5000);
     return () => {
       window.clearTimeout(autoDismissTimer);
       if (removalTimerRef.current !== null) {
         window.clearTimeout(removalTimerRef.current);
       }
     };
-  }, [handleDismiss]);
+  }, [handleDismiss, notif.status]);
 
   const isSuccess = notif.status === "Completed" || notif.status === "success";
   const isFail = notif.status === "Failed" || notif.status === "Cancelled" || notif.status === "error";
