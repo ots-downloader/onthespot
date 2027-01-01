@@ -1023,6 +1023,14 @@ async def update_partial_config(patch_data: dict):
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        try:
+            json.dumps(validated_value, ensure_ascii=False).encode("utf-8")
+        except (UnicodeEncodeError, TypeError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Field '{key}' holds text that cannot be saved.",
+            ) from exc
+
         validated[key] = validated_value
 
     return config.set_many(validated)

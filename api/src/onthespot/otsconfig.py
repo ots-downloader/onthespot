@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import uuid
 
 from pydantic import TypeAdapter, ValidationError
@@ -15,30 +16,58 @@ from .credentials import CREDENTIAL_KEYS, CredentialStore
 from .setting_checks import SETTING_CHECKS
 
 
+_write_lock = threading.Lock()
+
+
 def _write_json_file(path, data):
     """Write data to path as JSON, leaving the old file whole if the write fails.
 
     The text is built and encoded before any file is opened, so a value that
     cannot be stored raises ValueError or TypeError with the old file untouched.
-    The bytes go to a temporary file beside path, which then takes its place.
-    When path cannot be replaced, as with a file that Docker mounts on its own,
-    the bytes are written over it.
+    The bytes go to a temporary file beside the real file, which then takes its
+    place, on POSIX with the same permissions.  A link is followed, so the file it points
+    to is the one replaced.  A failed write to the temporary file raises OSError
+    and leaves the old file as it was.  Only when the temporary file cannot be
+    made or cannot take the file's place, as with a file that Docker mounts on
+    its own, are the bytes written over the file.  One write runs at a time.
     """
     payload = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
+    path = os.path.realpath(path)
     temp_path = f"{path}.tmp"
-    try:
-        with open(temp_path, "wb") as tf:
-            tf.write(payload)
-            tf.flush()
-            os.fsync(tf.fileno())
-        os.replace(temp_path, path)
-    except OSError:
+    with _write_lock:
         try:
-            os.remove(temp_path)
+            temp_file = open(temp_path, "wb")
         except OSError:
-            pass
-        with open(path, "wb") as cf:
-            cf.write(payload)
+            _write_in_place(path, payload)
+            return
+        try:
+            with temp_file:
+                temp_file.write(payload)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+        except OSError:
+            _remove_quietly(temp_path)
+            raise
+        try:
+            if os.name == "posix" and os.path.exists(path):
+                shutil.copymode(path, temp_path)
+            os.replace(temp_path, path)
+        except OSError:
+            _remove_quietly(temp_path)
+            _write_in_place(path, payload)
+
+
+def _write_in_place(path, payload):
+    with open(path, "wb") as cf:
+        cf.write(payload)
+
+
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
 
 logger = logging.getLogger(__name__)
 
