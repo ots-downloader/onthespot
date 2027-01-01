@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import uuid
 
 from pydantic import TypeAdapter, ValidationError
@@ -13,6 +14,61 @@ from pydantic_core import PydanticUndefined
 from .basemodels import AppSettings
 from .credentials import CREDENTIAL_KEYS, CredentialStore
 from .setting_checks import SETTING_CHECKS
+
+
+_write_lock = threading.Lock()
+
+
+def _write_json_file(path, data):
+    """Write data to path as JSON, leaving the old file whole if the write fails.
+
+    The text is built and encoded before any file is opened, so a value that
+    cannot be stored raises ValueError or TypeError with the old file untouched.
+    The bytes go to a temporary file beside the real file, which then takes its
+    place, on POSIX with the same permissions.  A link is followed, so the file it points
+    to is the one replaced.  A failed write to the temporary file raises OSError
+    and leaves the old file as it was.  Only when the temporary file cannot be
+    made or cannot take the file's place, as with a file that Docker mounts on
+    its own, are the bytes written over the file.  One write runs at a time, and
+    each builds its text only when its turn comes, so the last write is the newest.
+    """
+    path = os.path.realpath(path)
+    temp_path = f"{path}.tmp"
+    with _write_lock:
+        payload = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
+        try:
+            temp_file = open(temp_path, "wb")
+        except OSError:
+            _write_in_place(path, payload)
+            return
+        try:
+            with temp_file:
+                temp_file.write(payload)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+        except OSError:
+            _remove_quietly(temp_path)
+            raise
+        try:
+            if os.name == "posix" and os.path.exists(path):
+                shutil.copymode(path, temp_path)
+            os.replace(temp_path, path)
+        except OSError:
+            _remove_quietly(temp_path)
+            _write_in_place(path, payload)
+
+
+def _write_in_place(path, payload):
+    with open(path, "wb") as cf:
+        cf.write(payload)
+
+
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
 
 logger = logging.getLogger(__name__)
 
@@ -428,9 +484,8 @@ class Config:
         for key in CREDENTIAL_KEYS:
             self.__config.pop(key, None)
         try:
-            with open(self.__cfg_path, "w", encoding="utf-8") as cf:
-                json.dump(self.__config, cf, indent=4, ensure_ascii=False)
-        except (IOError, OSError) as e:
+            _write_json_file(self.__cfg_path, self.__config)
+        except OSError as e:
             print(f"Failed to save config file: {e}")
 
     def reset(self):
@@ -441,9 +496,8 @@ class Config:
         If any step fails, appropriate fallback mechanisms are used to ensure that the application can still run.
         """
         try:
-            with open(self.__cfg_path, "w", encoding="utf-8") as cf:
-                json.dump(self.__template_data, cf, indent=4, ensure_ascii=False)
-        except (IOError, OSError) as e:
+            _write_json_file(self.__cfg_path, self.__template_data)
+        except OSError as e:
             print(f"Failed to reset config file: {e}")
         self.__config = self.__template_data.copy()
 

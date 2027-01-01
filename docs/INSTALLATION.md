@@ -144,7 +144,8 @@ port, only the rule above applies. If the proxy changes the `Host` header, or
 drops a port that is not 80 or 443, the page opens but its buttons fail with
 the notice "Request refused". Then set `ONTHESPOT_CORS_ORIGINS` to the address
 in your browser, such as `https://music.example.com`, with the port if it has
-one.
+one. In nginx, `proxy_set_header Host $host;` drops the port. Write
+`proxy_set_header Host $http_host;` to keep it.
 
 **Dashboards.** By default no other website can show the app inside its own
 page. If you use a dashboard that does this, set `ONTHESPOT_FRAME_ANCESTORS` to
@@ -158,9 +159,7 @@ the app.
 stores a cookie and opens the UI. You may need to do this again after you close
 the browser. Use a long random value with only letters, digits, `-` and `_`.
 When you open that link, the token appears in the container's own output
-(`docker logs`), so keep those logs private. The Docker health check does not
-send the token, so Docker marks the container unhealthy while the token is set.
-The app itself still runs.
+(`docker logs`), so keep those logs private.
 
 **FFmpeg arguments.** The **Custom FFmpeg Arguments** setting (`ffmpeg_args`)
 takes only the options below. You can add a stream name to an option, such as
@@ -379,7 +378,7 @@ at startup.
 
 | Symptom | Check |
 | --- | --- |
-| Container is unhealthy | `docker compose logs onthespot`; confirm port 6767 is not already in use and the config folder is writable |
+| Container is unhealthy | `docker compose logs onthespot`; confirm port 6767 is not already in use and the config folder is writable; if you set `ONTHESPOT_API_TOKEN`, use only letters, digits, `-` and `_` in it |
 | Permission errors in the data folders | `docker compose logs onthespot` for a "not writable" warning; set `PUID` and `PGID` to the host user that owns the folders |
 | UI opens but requests fail | Use the same origin that served the page; do not configure a separate API URL for production |
 | Spotify worker is not visible | Use **Sign in with Spotify** in Accounts; enter the code at spotify.com/pair on any device |

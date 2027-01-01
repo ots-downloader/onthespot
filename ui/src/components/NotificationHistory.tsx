@@ -138,7 +138,7 @@ export const NotificationHistory: React.FC<NotificationHistoryProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-fg-muted line-clamp-2">
+                <p className="mt-0.5 text-xs text-fg-muted break-words">
                   {item.message}
                 </p>
                 {item.url && (

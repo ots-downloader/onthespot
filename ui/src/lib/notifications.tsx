@@ -4,6 +4,18 @@ import { getTargetBackendUrl } from "./api";
 
 const HISTORY_STORAGE_KEY = "ots-notification-history";
 
+/** Id of the notice for a request the server refused with 403. */
+export const REFUSAL_NOTIFICATION_ID = "request-refused";
+
+/** True when `shown` is the refusal notice and `incoming` gives the same text under its own title. */
+function isRepeatedRefusal(shown: NotificationBannerItem, incoming: NotificationBannerItem): boolean {
+  return (
+    shown.id === REFUSAL_NOTIFICATION_ID &&
+    incoming.id !== REFUSAL_NOTIFICATION_ID &&
+    shown.message === incoming.message
+  );
+}
+
 /** True for links inside the app, such as "#settings/max_queue_size" or "#diagnostics". */
 export function isInAppLink(url: string): boolean {
   return url.startsWith("#");
@@ -69,12 +81,15 @@ export function useNotifications(userId?: string) {
       if (prev.some((n) => n.id === newNotif.id)) {
         return prev.map((n) => (n.id === newNotif.id ? newNotif : n));
       }
-      return [newNotif, ...prev].slice(0, 5);
+      return [newNotif, ...prev.filter((n) => !isRepeatedRefusal(n, newNotif))].slice(0, 5);
     });
 
     // Record in history (limited to 100)
     setHistory((prev) => {
-      const next = [newNotif, ...prev.filter((n) => n.id !== newNotif.id)].slice(0, 100);
+      const next = [
+        newNotif,
+        ...prev.filter((n) => n.id !== newNotif.id && !isRepeatedRefusal(n, newNotif)),
+      ].slice(0, 100);
       try {
         localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
       } catch {

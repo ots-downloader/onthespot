@@ -18,6 +18,7 @@ const NotificationItem: React.FC<{
   const isExitingRef = useRef(false);
   const onDismissRef = useRef(onDismiss);
   const removalTimerRef = useRef<number | null>(null);
+  const dismissAfterMsRef = useRef(notif.status === "error" ? 15000 : 5000);
 
   useEffect(() => {
     onDismissRef.current = onDismiss;
@@ -33,7 +34,7 @@ const NotificationItem: React.FC<{
   }, [notif.id]);
 
   useEffect(() => {
-    const autoDismissTimer = window.setTimeout(handleDismiss, 5000);
+    const autoDismissTimer = window.setTimeout(handleDismiss, dismissAfterMsRef.current);
     return () => {
       window.clearTimeout(autoDismissTimer);
       if (removalTimerRef.current !== null) {
@@ -78,7 +79,7 @@ const NotificationItem: React.FC<{
         <p className="text-sm font-semibold text-fg truncate mb-0.5">
           {notif.title}
         </p>
-        <p className="text-xs text-fg-muted line-clamp-2 leading-relaxed">
+        <p className="text-xs text-fg-muted line-clamp-5 break-words leading-relaxed">
           {notif.message}
         </p>
         {notif.url && (
