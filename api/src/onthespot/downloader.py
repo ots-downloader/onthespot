@@ -346,7 +346,7 @@ class DownloadWorker:
                         )
                     elif item_type in ("movie", "episode"):
                         self._finalize_video(
-                            item.model_dump(),
+                            item,
                             item_metadata,
                             item_type,
                             final_file_path,
@@ -741,7 +741,7 @@ class DownloadWorker:
 
         return target_bitrate, final_path
 
-    def _finalize_video(self, item, item_metadata, item_type, file_path, video_files):
+    def _finalize_video(self, item: QueueItem, item_metadata, item_type, file_path, video_files):
         """Rename temp video files and mux them together."""
         for vf in video_files:
             final_path = vf["path"].replace("~", "")
@@ -753,7 +753,7 @@ class DownloadWorker:
             output_format = safe_extension(
                 config.get("show_file_format" if item_type == "episode" else "movie_file_format")
             )
-            convert_video_format(item, file_path, output_format, video_files, item_metadata)
-            item["file_path"] = file_path + "." + output_format
+            convert_video_format(item.model_dump(), file_path, output_format, video_files, item_metadata)
+            item.file_path = file_path + "." + output_format
         else:
-            item["file_path"] = file_path + ".mp4"
+            item.file_path = file_path + ".mp4"
