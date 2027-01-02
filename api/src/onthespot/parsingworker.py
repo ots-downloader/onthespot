@@ -32,6 +32,7 @@ from .runtimedata import (
     download_queue,
     download_queue_lock,
     get_logger,
+    notification_hook,
     parsing,
     pending,
     queue_new_item,
@@ -85,8 +86,15 @@ class ParsingWorker:
                 time.sleep(1)
                 continue
 
+            item_type = ""
+            item_id = ""
+            item_url = ""
+            service = ""
             try:
-                item = parsing.get_nowait()
+                try:
+                    item = parsing.get_nowait()
+                except (queue.Empty, IndexError):
+                    continue
 
                 logger.info("Parsing: %s", item)
 
@@ -190,10 +198,9 @@ class ParsingWorker:
             return
 
         if not entries:
-            logger.warning(
-                "Spotify playlist %s has no tracks or episodes to download (local files are skipped).",
-                playlist_id,
-            )
+            msg = f"Spotify playlist {playlist_id} has no tracks or episodes to download (local files are skipped)."
+            logger.warning(msg)
+            self._notify_parsing_issue("spotify", "playlist", item_url, msg, status="warning")
             return
 
         profile = self._get_active_profile()
@@ -276,8 +283,18 @@ class ParsingWorker:
                     raise NotImplementedError
                 playlist_name, playlist_by, track_ids = get_playlist(token, item_id)
 
+            if track_ids is None:
+                raise RuntimeError(f"No tracks returned for {service} {item_type} {item_id}")
+
         except Exception as exc:
             self._emit_collection_error(exc, service, item_type, item_id, item_url)
+            return
+
+        if not track_ids:
+            service_name = self._service_label(service)
+            msg = f"The {service_name} {item_type} has no tracks to download."
+            logger.warning(msg)
+            self._notify_parsing_issue(service, item_type, item_url, msg, status="warning")
             return
 
         # Normalise mix to playlist for the category label
@@ -346,62 +363,84 @@ class ParsingWorker:
     # Error helpers (No changes required here as they don't dispatch further items)
     # ------------------------------------------------------------------
 
-    def _emit_collection_error(self, exc, service, item_type, item_id, item_url):
-        error_str = str(exc)
-        service_name = service.replace("_", " ").title()
+    @staticmethod
+    def _service_label(service: str) -> str:
+        return service.replace("_", " ").title() if service else ""
 
-        if "404" in error_str or "not found" in error_str.lower():
-            if item_type in ("playlist", "mix"):
-                msg = (
-                    f"{item_type.title()} not found: The {service_name} {item_type} "
-                    f"was not found or is private.\n\n{item_type.title()} ID: {item_id}\n\n"
-                    f"Please verify:\n"
-                    f"• The {item_type} URL is correct\n"  # Now has access to item_url context if needed here too
-                    f"• The {item_type} is public or you have access\n"
-                    f"• You're logged into the correct {service_name} account"
-                )
-            else:
-                msg = (
-                    f"Album not found: The {service_name} album was not found "
-                    f"or is unavailable.\n\nAlbum ID: {item_id}\n"
-                )
-        elif "429" in error_str or "rate limit" in error_str.lower():
-            msg = (
+    @staticmethod
+    def _safe_http_url(item_url: str) -> str:
+        return item_url if isinstance(item_url, str) and item_url.startswith(("https://", "http://")) else ""
+
+    def _notify_parsing_issue(
+        self,
+        service: str,
+        item_type: str,
+        item_url: str,
+        message: str,
+        status: str = "error",
+    ) -> None:
+        subject = " ".join(part for part in (self._service_label(service), item_type) if part) or "link"
+        notification_hook(
+            f"Could not load {subject}",
+            message,
+            url=self._safe_http_url(item_url),
+            status=status,
+        )
+
+    @staticmethod
+    def _common_error_message(error_str: str, service_name: str, item_type: str) -> str | None:
+        if "429" in error_str or "rate limit" in error_str.lower():
+            return (
                 f"Rate limit exceeded for {service_name}. Too many requests — "
                 f"please wait before adding more items.\n\n"
                 f"Tip: Try disabling metadata options in Settings to reduce API calls."
             )
-        elif "Max retries" in error_str or "exhausted" in error_str:
-            msg = (
-                f"Failed to load {item_type} after multiple retries. "
+        if "Max retries" in error_str or "exhausted" in error_str:
+            return (
+                f"Failed to load {item_type or 'item'} after multiple retries. "
                 f"The service may be unavailable.\n\nDetails: {error_str}"
             )
-        else:
-            msg = f"Failed to load {service_name} {item_type}: {error_str}\n\n{item_type.title()} ID: {item_id}"
+        return None
+
+    def _emit_collection_error(self, exc, service, item_type, item_id, item_url):
+        error_str = str(exc)
+        service_name = self._service_label(service)
+
+        msg = self._common_error_message(error_str, service_name, item_type)
+        if msg is None:
+            if "404" in error_str or "not found" in error_str.lower():
+                if item_type in ("playlist", "mix"):
+                    msg = (
+                        f"{item_type.title()} not found: The {service_name} {item_type} "
+                        f"was not found or is private.\n\n{item_type.title()} ID: {item_id}\n\n"
+                        f"Please verify:\n"
+                        f"• The {item_type} URL is correct\n"
+                        f"• The {item_type} is public or you have access\n"
+                        f"• You're logged into the correct {service_name} account"
+                    )
+                else:
+                    msg = (
+                        f"Album not found: The {service_name} album was not found "
+                        f"or is unavailable.\n\nAlbum ID: {item_id}\n"
+                    )
+            else:
+                msg = f"Failed to load {service_name} {item_type}: {error_str}\n\n{item_type.title()} ID: {item_id}"
 
         logger.error(msg)
         logger.error("Error in _emit_collection_error for %s, info: %s", item_type, str(exc))
+        self._notify_parsing_issue(service, item_type, item_url, msg)
 
     def _handle_parsing_error(self, exc, item_type, item_id, item_url, service):
-        # ... (This function remains functionally similar and already receives all necessary context)
         error_str = str(exc)
-        service_name = service.replace("_", " ").title()
+        service_name = self._service_label(service)
 
-        if "404" in error_str or "not found" in error_str.lower():
-            msg = f"{item_type.title()} not found: The {service_name} {item_type} was not found.\n\nDetails: {item_url}"
-        elif "429" in error_str or "rate limit" in error_str.lower():
-            msg = (
-                f"Rate limit exceeded for {service_name}. Too many requests — "
-                f"please wait before adding more items.\n\n"
-                f"Tip: Try disabling metadata options in Settings to reduce API calls."
-            )
-        elif "Max retries" in error_str or "exhausted" in error_str:
-            msg = (
-                f"Failed to load {item_type} after multiple retries. "
-                f"The service may be unavailable.\n\nDetails: {error_str}"
-            )
-        else:
-            msg = f"Error parsing {item_type}: {error_str}\n\nURL: {item_url}"
+        msg = self._common_error_message(error_str, service_name, item_type)
+        if msg is None:
+            if "404" in error_str or "not found" in error_str.lower():
+                msg = f"{(item_type or 'item').title()} not found: The {service_name} {item_type or 'item'} was not found.\n\nDetails: {item_url}"
+            else:
+                msg = f"Error parsing {item_type or 'link'}: {error_str}\n\nURL: {item_url}"
 
         logger.error(msg)
         logger.error("Unknown Exception: %s", str(exc))
+        self._notify_parsing_issue(service, item_type, item_url, msg)

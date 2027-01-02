@@ -509,6 +509,7 @@ def notification_hook(
     title,
     message="",
     url="",
+    status="",
 ):
     """
     Sends a notification event through the websocket queue.
@@ -516,13 +517,17 @@ def notification_hook(
     :param title: The title of the notification.
     :param message: Optional message for the notification. Defaults to an empty string.
     :param url: Optional URL associated with the notification. Defaults to an empty string.
+    :param status: Optional severity/status (e.g. ``"error"``, ``"warning"``).
     """
+    event = {
+        "id": f"{uuid.uuid4()}",
+        "url": f"{url}",
+        "title": f"{title}",
+        "message": f"{message}",
+    }
+    if status:
+        event["status"] = f"{status}"
     websocket_event(
         etype="Notification",
-        event={
-            "id": f"{uuid.uuid4()}",
-            "url": f"{url}",
-            "title": f"{title}",
-            "message": f"{message}",
-        },
+        event=event,
     )
