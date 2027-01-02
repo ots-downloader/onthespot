@@ -250,7 +250,16 @@ class DownloaderPathTests(unittest.TestCase):
     def test_finalize_video_rechecks_format_before_muxing(self):
         # The setting may change while the item downloads.
         self.values.update(raw_media_download=False, show_file_format=self.BAD_FORMAT)
-        item = {"item_type": "episode", "file_path": ""}
+        item = QueueItem(
+            local_id=1,
+            item_service="crunchyroll",
+            item_type="episode",
+            item_id="G1/episode",
+            item_url="https://www.crunchyroll.com/watch/G1/episode",
+            parent_category="episode",
+            item_status=ItemStatus.DOWNLOADING,
+            download_profile=DownloadProfile(id="p1", name="test", format="mp4", bitrate=128),
+        )
         with (
             patch.object(downloader, "progress_hook"),
             patch.object(downloader, "convert_video_format") as convert,
@@ -260,7 +269,7 @@ class DownloaderPathTests(unittest.TestCase):
                 item, {}, "episode", str(self.root / "ep"), []
             )
         convert.assert_not_called()
-        self.assertEqual(item["file_path"], "")
+        self.assertEqual(item.file_path, "")
 
     def test_album_cover_with_unsafe_format_is_skipped(self):
         self.values["album_cover_format"] = "png/../../../cover"

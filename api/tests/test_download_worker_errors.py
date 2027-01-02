@@ -36,6 +36,37 @@ def queue_item(local_id, service):
     )
 
 
+def video_item(local_id):
+    return QueueItem(
+        local_id=local_id,
+        item_service="crunchyroll",
+        item_type="episode",
+        item_id="G123/episode",
+        item_url="https://www.crunchyroll.com/watch/G123/episode",
+        parent_category="episode",
+        item_status=ItemStatus.WAITING,
+        download_profile=DownloadProfile(id="p1", name="test", format="mp4", bitrate=128),
+    )
+
+
+def run_worker_until_settled(worker, items):
+    for item in items:
+        pending.put_nowait(item)
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    settled = (
+        ItemStatus.FAILED,
+        ItemStatus.DOWNLOADED,
+        ItemStatus.ALREADY_EXISTS,
+        ItemStatus.UNAVAILABLE,
+    )
+    deadline = time.monotonic() + 5
+    while thread.is_alive() and items[-1].item_status not in settled and time.monotonic() < deadline:
+        thread.join(timeout=0.05)
+    worker.is_running = False
+    thread.join(timeout=5)
+
+
 class FirstItemTests(unittest.TestCase):
     """The first item a worker takes runs before any earlier item has set its values."""
 
@@ -176,6 +207,59 @@ class FirstItemTests(unittest.TestCase):
         self.assertEqual(pending.get_items(), [])
         self.assertEqual(download_queue[1].item_status, ItemStatus.UNAVAILABLE)
         self.assertEqual(download_queue[1].retry_count, 0)
+
+
+class VideoFinalizeTests(unittest.TestCase):
+    """Video downloads finish on the real queue item, so its path is kept."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="ots-worker-video-"))
+        self.values = values = {
+            "video_download_path": str(self.root),
+            "show_file_format": "mp4",
+            "movie_file_format": "mp4",
+            "raw_media_download": False,
+        }
+        real_get = config.get
+        self.worker = downloader.DownloadWorker()
+        while not pending.empty():
+            pending.get_nowait()
+        with download_queue_lock:
+            download_queue.clear()
+        for patcher in (
+            patch.object(config, "get", side_effect=lambda key, default=None: values[key] if key in values else real_get(key, default)),
+            patch.object(downloader.time, "sleep"),
+            patch.object(downloader, "get_account_token", return_value=object()),
+            patch.object(downloader, "get_metadata_function", return_value=lambda *_: {"title": "Episode 1"}),
+            patch.object(downloader, "format_item_path", return_value=os.path.join("Show", "Episode 1")),
+            patch.object(downloader, "download_crunchyroll", return_value=[]),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_episode_records_the_muxed_file_on_the_queue_item(self):
+        expected = os.path.join(str(self.root), "Show", "Episode 1.mp4")
+
+        def fake_convert(item, file_path, output_format, video_files, item_metadata):
+            Path(file_path + "." + output_format).write_bytes(b"video")
+
+        item = video_item(1)
+        with patch.object(downloader, "convert_video_format", side_effect=fake_convert):
+            run_worker_until_settled(self.worker, [item])
+
+        self.assertEqual(item.item_status, ItemStatus.DOWNLOADED)
+        self.assertEqual(item.file_path, expected)
+        self.assertTrue(os.path.isfile(expected))
+
+    def test_raw_video_records_the_file_on_the_queue_item(self):
+        self.values["raw_media_download"] = True
+        expected = os.path.join(str(self.root), "Show", "Episode 1.mp4")
+
+        item = video_item(2)
+        run_worker_until_settled(self.worker, [item])
+
+        self.assertEqual(item.item_status, ItemStatus.DOWNLOADED)
+        self.assertEqual(item.file_path, expected)
 
 
 if __name__ == "__main__":
